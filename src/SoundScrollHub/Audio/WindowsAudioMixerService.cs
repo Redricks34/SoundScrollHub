@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -14,7 +15,7 @@ public sealed class AudioAppEntry
     public string Key { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
     public bool IsSystemSounds { get; init; }
-    public uint ProcessId { get; init; }
+    public HashSet<uint> ProcessIds { get; } = new();
     public float Volume { get; set; }
     public bool IsMuted { get; set; }
     public ImageSource? Icon { get; init; }
@@ -23,11 +24,23 @@ public sealed class AudioAppEntry
 
 /// <summary>
 /// Reads and controls per-application volume sessions from the Windows Volume Mixer (WASAPI).
+/// Caches process metadata and icons in memory and applies volume updates off the UI thread
+/// so the low-level keyboard hook never stalls even under heavy disk load.
 /// </summary>
 public sealed class WindowsAudioMixerService
 {
     private const uint ClsCtxAll = 23;
     private static readonly Guid AudioSessionManager2Iid = new("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F");
+
+    private sealed record ProcessMetadata(string Name, string? ExePath);
+
+    private readonly ConcurrentDictionary<uint, ProcessMetadata> _processCache = new();
+    private readonly ConcurrentDictionary<string, ImageSource?> _iconCache = new(StringComparer.OrdinalIgnoreCase);
+
+    // Coalesced background volume writer so rapid knob spins never block the UI/hook thread.
+    private readonly object _volumeWriteLock = new();
+    private (AudioAppEntry Target, float Volume, bool Unmute)? _pendingVolumeWrite;
+    private bool _isVolumeWriteScheduled;
 
     public List<AudioAppEntry> GetAppSessions()
     {
@@ -76,18 +89,22 @@ public sealed class WindowsAudioMixerService
                     }
                     else
                     {
-                        var (resolvedName, exePath) = ResolveProcessInfo(pid, sessionControl);
-                        key = !string.IsNullOrWhiteSpace(exePath)
-                            ? $"EXE:{exePath}"
-                            : $"PID:{pid}:{resolvedName}";
-                        name = resolvedName;
-                        icon = ExtractIconSafe(exePath);
+                        var meta = GetOrResolveProcessMetadata(pid, sessionControl);
+                        key = !string.IsNullOrWhiteSpace(meta.ExePath)
+                            ? $"EXE:{meta.ExePath}"
+                            : $"PID:{pid}:{meta.Name}";
+                        name = meta.Name;
+                        icon = GetOrExtractIcon(meta.ExePath);
                     }
 
                     if (grouped.TryGetValue(key, out var existing))
                     {
+                        if (pid > 0)
+                        {
+                            existing.ProcessIds.Add(pid);
+                        }
+
                         existing.IsActive = existing.IsActive || state == AudioSessionState.Active;
-                        // Prefer the active session's volume readout if one exists.
                         if (state == AudioSessionState.Active)
                         {
                             existing.Volume = volume;
@@ -96,17 +113,23 @@ public sealed class WindowsAudioMixerService
                     }
                     else
                     {
-                        grouped[key] = new AudioAppEntry
+                        var entry = new AudioAppEntry
                         {
                             Key = key,
                             Name = name,
                             IsSystemSounds = isSystemSounds,
-                            ProcessId = pid,
                             Volume = volume,
                             IsMuted = isMuted,
                             Icon = icon,
                             IsActive = state == AudioSessionState.Active
                         };
+
+                        if (pid > 0)
+                        {
+                            entry.ProcessIds.Add(pid);
+                        }
+
+                        grouped[key] = entry;
                     }
                 }
                 finally
@@ -116,7 +139,6 @@ public sealed class WindowsAudioMixerService
             }
         });
 
-        // Sort: active apps first, then alphabetical, keeping System Sounds at the end.
         return grouped.Values
             .OrderBy(a => a.IsSystemSounds ? 1 : 0)
             .ThenByDescending(a => a.IsActive)
@@ -124,11 +146,62 @@ public sealed class WindowsAudioMixerService
             .ToList();
     }
 
-    public bool SetAppVolume(AudioAppEntry target, float newVolume, bool unmuteIfIncreasing = true)
+    /// <summary>
+    /// Immediately updates the entry's local state and queues the WASAPI write on a background thread.
+    /// Rapid knob rotations coalesce so only the latest target volume is written with zero UI stall.
+    /// </summary>
+    public void QueueSetAppVolume(AudioAppEntry target, float newVolume, bool unmuteIfIncreasing = true)
     {
         var clamped = Math.Clamp(newVolume, 0f, 1f);
-        var updated = false;
+        target.Volume = clamped;
+        if (unmuteIfIncreasing && clamped > 0f && target.IsMuted)
+        {
+            target.IsMuted = false;
+        }
 
+        var shouldStartWorker = false;
+        lock (_volumeWriteLock)
+        {
+            _pendingVolumeWrite = (target, clamped, unmuteIfIncreasing);
+            if (!_isVolumeWriteScheduled)
+            {
+                _isVolumeWriteScheduled = true;
+                shouldStartWorker = true;
+            }
+        }
+
+        if (shouldStartWorker)
+        {
+            _ = Task.Run(DrainVolumeWrites);
+        }
+    }
+
+    private void DrainVolumeWrites()
+    {
+        while (true)
+        {
+            (AudioAppEntry Target, float Volume, bool Unmute) work;
+            lock (_volumeWriteLock)
+            {
+                if (_pendingVolumeWrite == null)
+                {
+                    _isVolumeWriteScheduled = false;
+                    return;
+                }
+
+                work = _pendingVolumeWrite.Value;
+                _pendingVolumeWrite = null;
+            }
+
+            ApplyAppVolumeFast(work.Target, work.Volume, work.Unmute);
+        }
+    }
+
+    /// <summary>
+    /// Fast in-memory session matching (PID / IsSystemSounds) — zero disk I/O.
+    /// </summary>
+    private static void ApplyAppVolumeFast(AudioAppEntry target, float clamped, bool unmuteIfIncreasing)
+    {
         WithSessionEnumerator(enumerator =>
         {
             if (enumerator.GetCount(out var count) != 0)
@@ -156,7 +229,23 @@ public sealed class WindowsAudioMixerService
                         continue;
                     }
 
-                    if (!MatchesTarget(target, control2, sessionControl))
+                    var isSystemSounds = control2.IsSystemSoundsSession() == 0;
+                    bool matches;
+                    if (target.IsSystemSounds)
+                    {
+                        matches = isSystemSounds;
+                    }
+                    else if (isSystemSounds)
+                    {
+                        matches = false;
+                    }
+                    else
+                    {
+                        control2.GetProcessId(out var pid);
+                        matches = target.ProcessIds.Contains(pid);
+                    }
+
+                    if (!matches)
                     {
                         continue;
                     }
@@ -164,14 +253,14 @@ public sealed class WindowsAudioMixerService
                     var eventContext = Guid.Empty;
                     simpleVolume.SetMasterVolume(clamped, ref eventContext);
 
-                    if (unmuteIfIncreasing && clamped > 0f && target.IsMuted)
+                    if (unmuteIfIncreasing && clamped > 0f)
                     {
-                        simpleVolume.SetMute(false, ref eventContext);
-                        target.IsMuted = false;
+                        simpleVolume.GetMute(out var isMuted);
+                        if (isMuted)
+                        {
+                            simpleVolume.SetMute(false, ref eventContext);
+                        }
                     }
-
-                    target.Volume = clamped;
-                    updated = true;
                 }
                 finally
                 {
@@ -179,33 +268,6 @@ public sealed class WindowsAudioMixerService
                 }
             }
         });
-
-        return updated;
-    }
-
-    private static bool MatchesTarget(
-        AudioAppEntry target,
-        IAudioSessionControl2 control2,
-        IAudioSessionControl control)
-    {
-        var isSystemSounds = control2.IsSystemSoundsSession() == 0;
-        if (target.IsSystemSounds)
-        {
-            return isSystemSounds;
-        }
-
-        if (isSystemSounds)
-        {
-            return false;
-        }
-
-        control2.GetProcessId(out var pid);
-        var (resolvedName, exePath) = ResolveProcessInfo(pid, control);
-        var key = !string.IsNullOrWhiteSpace(exePath)
-            ? $"EXE:{exePath}"
-            : $"PID:{pid}:{resolvedName}";
-
-        return string.Equals(key, target.Key, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void WithSessionEnumerator(Action<IAudioSessionEnumerator> action)
@@ -251,8 +313,13 @@ public sealed class WindowsAudioMixerService
         }
     }
 
-    private static (string Name, string? ExePath) ResolveProcessInfo(uint pid, IAudioSessionControl control)
+    private ProcessMetadata GetOrResolveProcessMetadata(uint pid, IAudioSessionControl control)
     {
+        if (pid > 0 && _processCache.TryGetValue(pid, out var cached))
+        {
+            return cached;
+        }
+
         string? exePath = null;
         string? processName = null;
         string? fileDescription = null;
@@ -302,34 +369,48 @@ public sealed class WindowsAudioMixerService
                     ? processName
                     : $"App {pid}";
 
-        return (finalName, exePath);
+        var resolved = new ProcessMetadata(finalName, exePath);
+        if (pid > 0)
+        {
+            _processCache[pid] = resolved;
+        }
+
+        return resolved;
     }
 
-    private static ImageSource? ExtractIconSafe(string? exePath)
+    private ImageSource? GetOrExtractIcon(string? exePath)
     {
-        if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+        if (string.IsNullOrWhiteSpace(exePath))
         {
             return null;
         }
 
-        try
+        return _iconCache.GetOrAdd(exePath, static path =>
         {
-            using var icon = Icon.ExtractAssociatedIcon(exePath);
-            if (icon == null)
+            if (!File.Exists(path))
             {
                 return null;
             }
 
-            var source = Imaging.CreateBitmapSourceFromHIcon(
-                icon.Handle,
-                Int32Rect.Empty,
-                BitmapSizeOptions.FromWidthAndHeight(32, 32));
-            source.Freeze();
-            return source;
-        }
-        catch
-        {
-            return null;
-        }
+            try
+            {
+                using var icon = Icon.ExtractAssociatedIcon(path);
+                if (icon == null)
+                {
+                    return null;
+                }
+
+                var source = Imaging.CreateBitmapSourceFromHIcon(
+                    icon.Handle,
+                    Int32Rect.Empty,
+                    BitmapSizeOptions.FromWidthAndHeight(32, 32));
+                source.Freeze();
+                return source;
+            }
+            catch
+            {
+                return null;
+            }
+        });
     }
 }

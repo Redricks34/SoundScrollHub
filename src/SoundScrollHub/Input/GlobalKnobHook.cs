@@ -23,6 +23,8 @@ public sealed class GlobalKnobHook : IDisposable
     private readonly LowLevelKeyboardProc _hookProc;
     private IntPtr _hookHandle = IntPtr.Zero;
     private bool _isMuteDown;
+    private bool _swallowedVolumeUp;
+    private bool _swallowedVolumeDown;
     private bool _disposed;
 
     /// <summary>
@@ -110,15 +112,35 @@ public sealed class GlobalKnobHook : IDisposable
                         break;
 
                     case VkVolumeUp:
-                        if (isKeyDown && InvokeHandlers(KnobRotated, 1))
+                        if (isKeyDown)
                         {
+                            if (InvokeHandlers(KnobRotated, 1))
+                            {
+                                _swallowedVolumeUp = true;
+                                return (IntPtr)1;
+                            }
+                            _swallowedVolumeUp = false;
+                        }
+                        else if (_swallowedVolumeUp)
+                        {
+                            _swallowedVolumeUp = false;
                             return (IntPtr)1;
                         }
                         break;
 
                     case VkVolumeDown:
-                        if (isKeyDown && InvokeHandlers(KnobRotated, -1))
+                        if (isKeyDown)
                         {
+                            if (InvokeHandlers(KnobRotated, -1))
+                            {
+                                _swallowedVolumeDown = true;
+                                return (IntPtr)1;
+                            }
+                            _swallowedVolumeDown = false;
+                        }
+                        else if (_swallowedVolumeDown)
+                        {
+                            _swallowedVolumeDown = false;
                             return (IntPtr)1;
                         }
                         break;

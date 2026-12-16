@@ -25,8 +25,9 @@ public partial class RadialMenuWindow : Window
     }
 
     private const int PetalCount = 8;
-    private const int PageScrollPetalIndex = 4; // Cell 5 (1-based)
-    private const int BackPetalIndex = 5;       // Cell 6 (1-based)
+    private const int ExitDoorPetalIndex = 4;   // Cell 5 (1-based) in MainMenu
+    private const int PageScrollPetalIndex = 4; // Cell 5 (1-based) in MixerApps
+    private const int BackPetalIndex = 5;       // Cell 6 (1-based) in MixerApps
     private static readonly int[] AppSlotPetalIndices = { 0, 1, 2, 3, 6, 7 }; // Cells 1,2,3,4,7,8
 
     private const double CanvasSize = 280.0;
@@ -65,6 +66,7 @@ public partial class RadialMenuWindow : Window
 
     // Volume mixer state
     private List<AudioAppEntry> _audioApps = new();
+    private bool _isLoadingApps;
     private int _currentPage;
     private PageScrollDirection _pageDirection = PageScrollDirection.None;
     private bool _backArmed;
@@ -198,7 +200,7 @@ public partial class RadialMenuWindow : Window
                 {
                     EnterMixerAppsMode();
                 }
-                else
+                else if (_selectedIndex == ExitDoorPetalIndex || _selectedIndex < 0)
                 {
                     CloseMenu();
                 }
@@ -234,43 +236,78 @@ public partial class RadialMenuWindow : Window
 
     private void EnterMixerAppsMode()
     {
-        _audioApps = _mixerService.GetAppSessions();
         _currentPage = 0;
-        _selectedIndex = _audioApps.Count > 0 ? 0 : BackPetalIndex;
         _pageDirection = PageScrollDirection.None;
         _activeApp = null;
         DisarmBackConfirmation();
 
         _mode = MenuViewMode.MixerApps;
+        _isLoadingApps = true;
+        _selectedIndex = _audioApps.Count > 0 ? 0 : BackPetalIndex;
         RenderCurrentView();
+
+        RefreshAudioAppsAsync(keepKey: null);
     }
 
     private void ReturnToMixerAppsFromDial()
     {
         var previousKey = _activeApp?.Key;
-        _audioApps = _mixerService.GetAppSessions();
         _activeApp = null;
         _mode = MenuViewMode.MixerApps;
         DisarmBackConfirmation();
-
-        var totalPages = GetTotalPages();
-        if (_currentPage >= totalPages)
-        {
-            _currentPage = Math.Max(0, totalPages - 1);
-        }
-
-        if (!string.IsNullOrEmpty(previousKey))
-        {
-            var idxInList = _audioApps.FindIndex(a => string.Equals(a.Key, previousKey, StringComparison.OrdinalIgnoreCase));
-            if (idxInList >= 0)
-            {
-                _currentPage = idxInList / AppSlotPetalIndices.Length;
-                var slot = idxInList % AppSlotPetalIndices.Length;
-                _selectedIndex = AppSlotPetalIndices[slot];
-            }
-        }
-
         RenderCurrentView();
+
+        RefreshAudioAppsAsync(keepKey: previousKey);
+    }
+
+    private void RefreshAudioAppsAsync(string? keepKey)
+    {
+        _ = Task.Run(() => _mixerService.GetAppSessions()).ContinueWith(t =>
+        {
+            if (t.IsFaulted || t.IsCanceled)
+            {
+                return;
+            }
+
+            var apps = t.Result;
+            Dispatcher.BeginInvoke(() =>
+            {
+                _audioApps = apps;
+                _isLoadingApps = false;
+
+                if (_mode != MenuViewMode.MixerApps)
+                {
+                    return;
+                }
+
+                var totalPages = GetTotalPages();
+                if (_currentPage >= totalPages)
+                {
+                    _currentPage = Math.Max(0, totalPages - 1);
+                }
+
+                if (!string.IsNullOrEmpty(keepKey))
+                {
+                    var idxInList = _audioApps.FindIndex(a =>
+                        string.Equals(a.Key, keepKey, StringComparison.OrdinalIgnoreCase));
+                    if (idxInList >= 0)
+                    {
+                        _currentPage = idxInList / AppSlotPetalIndices.Length;
+                        var slot = idxInList % AppSlotPetalIndices.Length;
+                        _selectedIndex = AppSlotPetalIndices[slot];
+                    }
+                }
+                else if (_selectedIndex == BackPetalIndex && _audioApps.Count > 0)
+                {
+                    _selectedIndex = 0;
+                }
+
+                if (IsVisible)
+                {
+                    RenderCurrentView();
+                }
+            });
+        });
     }
 
     private void HandleMixerConfirmPress()
@@ -339,7 +376,7 @@ public partial class RadialMenuWindow : Window
         var nextPercent = Math.Clamp(currentPercent + (delta * (int)Math.Round(VolumeStep * 100f)), 0, 100);
         var nextVolume = nextPercent / 100f;
 
-        _mixerService.SetAppVolume(_activeApp, nextVolume, unmuteIfIncreasing: delta > 0);
+        _mixerService.QueueSetAppVolume(_activeApp, nextVolume, unmuteIfIncreasing: delta > 0);
         RenderCurrentView();
     }
 
@@ -431,6 +468,12 @@ public partial class RadialMenuWindow : Window
                 var speakerIcon = CreateSpeakerIcon(fg, size: 24.0);
                 PlaceCentered(speakerIcon, contentCenter, 24.0, 24.0);
             }
+            else if (i == ExitDoorPetalIndex)
+            {
+                // Petal 5: Exit door icon (close radial menu)
+                var exitIcon = CreateExitDoorIcon(fg, size: 22.0);
+                PlaceCentered(exitIcon, contentCenter, 22.0, 22.0);
+            }
             else
             {
                 var label = CreateCenteredText(
@@ -443,7 +486,12 @@ public partial class RadialMenuWindow : Window
             }
         }
 
-        var centerTitle = _selectedIndex == 0 ? "Микшер" : string.Empty;
+        var centerTitle = _selectedIndex switch
+        {
+            0 => "Микшер",
+            ExitDoorPetalIndex => "Закрыть",
+            _ => string.Empty
+        };
         RenderCenterCircle(centerTitle, null, () => CloseMenu());
     }
 
@@ -592,7 +640,11 @@ public partial class RadialMenuWindow : Window
             else
             {
                 centerTop = "Микшер";
-                centerSub = _audioApps.Count == 0 ? "пусто" : $"{_currentPage + 1}/{totalPages}";
+                centerSub = _isLoadingApps
+                    ? "..."
+                    : _audioApps.Count == 0
+                        ? "пусто"
+                        : $"{_currentPage + 1}/{totalPages}";
             }
         }
 
@@ -982,6 +1034,53 @@ public partial class RadialMenuWindow : Window
             StrokeEndLineCap = PenLineCap.Round
         };
         canvas.Children.Add(wave2);
+
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Child = canvas,
+            IsHitTestVisible = false
+        };
+    }
+
+    private static Viewbox CreateExitDoorIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // Door frame (open on right side)
+        var frame = new Path
+        {
+            Data = Geometry.Parse("M 13,4 L 5,4 L 5,20 L 13,20"),
+            Stroke = brush,
+            StrokeThickness = 2.1,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        };
+        canvas.Children.Add(frame);
+
+        // Exit arrow pointing right out of the door
+        var arrowShaft = new Path
+        {
+            Data = Geometry.Parse("M 10,12 L 20,12"),
+            Stroke = brush,
+            StrokeThickness = 2.1,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        };
+        canvas.Children.Add(arrowShaft);
+
+        var arrowHead = new Path
+        {
+            Data = Geometry.Parse("M 16.5,8.5 L 20.2,12 L 16.5,15.5"),
+            Stroke = brush,
+            StrokeThickness = 2.1,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        };
+        canvas.Children.Add(arrowHead);
 
         return new Viewbox
         {
