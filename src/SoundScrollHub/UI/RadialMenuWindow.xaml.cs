@@ -740,20 +740,6 @@ public partial class RadialMenuWindow : Window
                 isSelected ? ActiveBorderBrush : BorderBrushColor,
                 isSelected ? 2.0 : 1.5);
 
-            petalPath.MouseEnter += (_, _) =>
-            {
-                if (_selectedIndex != index)
-                {
-                    _selectedIndex = index;
-                    RenderCurrentView();
-                }
-            };
-            petalPath.MouseLeftButtonDown += (_, _) =>
-            {
-                _selectedIndex = index;
-                HandleConfirmPress();
-            };
-
             MenuCanvas.Children.Add(petalPath);
 
             var contentCenter = PolarToCartesian((PetalInnerRadius + PetalOuterRadius) / 2.0, midAngle);
@@ -796,7 +782,7 @@ public partial class RadialMenuWindow : Window
             SettingsPetalIndex => "Настройки",
             _ => string.Empty
         };
-        RenderCenterCircle(centerTitle, null, () => CloseMenu());
+        RenderCenterCircle(centerTitle, null);
     }
 
     private void RenderMixerApps()
@@ -853,34 +839,6 @@ public partial class RadialMenuWindow : Window
             }
 
             var petalPath = CreatePetalPath(startAngle, endAngle, fill, stroke, strokeThickness);
-
-            petalPath.MouseEnter += (_, _) =>
-            {
-                if (_selectedIndex != index)
-                {
-                    if (index != BackPetalIndex)
-                    {
-                        DisarmBackConfirmation();
-                    }
-
-                    if (index == PageScrollPetalIndex && _pageDirection == PageScrollDirection.None)
-                    {
-                        _pageDirection = PageScrollDirection.Forward;
-                    }
-                    else if (index != PageScrollPetalIndex)
-                    {
-                        _pageDirection = PageScrollDirection.None;
-                    }
-
-                    _selectedIndex = index;
-                    RenderCurrentView();
-                }
-            };
-            petalPath.MouseLeftButtonDown += (_, _) =>
-            {
-                _selectedIndex = index;
-                HandleMixerConfirmPress();
-            };
 
             MenuCanvas.Children.Add(petalPath);
 
@@ -952,7 +910,7 @@ public partial class RadialMenuWindow : Window
             }
         }
 
-        RenderCenterCircle(centerTop, centerSub, () => CloseMenu());
+        RenderCenterCircle(centerTop, centerSub);
     }
 
     private void RenderPageScrollPetalContent(System.Windows.Point center, SolidColorBrush fg, int totalPages, bool isSelected)
@@ -1118,9 +1076,8 @@ public partial class RadialMenuWindow : Window
             Fill = SurfaceBrush,
             Stroke = BorderBrushColor,
             StrokeThickness = 2.0,
-            Cursor = System.Windows.Input.Cursors.Hand
+            IsHitTestVisible = false
         };
-        outerDisc.MouseLeftButtonDown += (_, _) => ReturnToMixerAppsFromDial();
         Canvas.SetLeft(outerDisc, Center - DialOuterRadius);
         Canvas.SetTop(outerDisc, Center - DialOuterRadius);
         MenuCanvas.Children.Add(outerDisc);
@@ -1253,20 +1210,6 @@ public partial class RadialMenuWindow : Window
             var thickness = isSelected ? 2.0 : (isEmpty ? 1.25 : 1.5);
 
             var petalPath = CreatePetalPath(startAngle, endAngle, fill, stroke, thickness);
-            petalPath.MouseEnter += (_, _) =>
-            {
-                if (_selectedIndex != index)
-                {
-                    _selectedIndex = index;
-                    RenderCurrentView();
-                }
-            };
-            petalPath.MouseLeftButtonDown += (_, _) =>
-            {
-                _selectedIndex = index;
-                HandleSettingsMenuConfirm();
-            };
-
             MenuCanvas.Children.Add(petalPath);
 
             var contentCenter = PolarToCartesian((PetalInnerRadius + PetalOuterRadius) / 2.0, midAngle);
@@ -1277,11 +1220,8 @@ public partial class RadialMenuWindow : Window
             }
             else if (isAutostartPetal)
             {
-                RenderPositionOptionContent(
-                    contentCenter,
-                    CreatePowerIcon(fg, 20.0),
-                    _settingsService.Current.AutostartEnabled,
-                    fg);
+                var icon = CreatePowerIcon(fg, 22.0);
+                PlaceCentered(icon, contentCenter, 22.0, 22.0);
             }
             else if (isBackPetal)
             {
@@ -1309,12 +1249,7 @@ public partial class RadialMenuWindow : Window
             BackPetalIndex => ("Назад", (string?)null),
             _ => ("Настройки", (string?)null)
         };
-        RenderCenterCircle(title, sub, () =>
-        {
-            _mode = MenuViewMode.MainMenu;
-            _selectedIndex = SettingsPetalIndex;
-            RenderCurrentView();
-        });
+        RenderCenterCircle(title, sub);
     }
 
     private void RenderPositionSettings()
@@ -1342,30 +1277,18 @@ public partial class RadialMenuWindow : Window
             var thickness = isSelected ? 2.0 : (isEmpty ? 1.25 : 1.5);
 
             var petalPath = CreatePetalPath(startAngle, endAngle, fill, stroke, thickness);
-            petalPath.MouseEnter += (_, _) =>
-            {
-                if (_selectedIndex != index)
-                {
-                    _selectedIndex = index;
-                    RenderCurrentView();
-                }
-            };
-            petalPath.MouseLeftButtonDown += (_, _) =>
-            {
-                _selectedIndex = index;
-                HandlePositionSettingsConfirm();
-            };
-
             MenuCanvas.Children.Add(petalPath);
 
             var contentCenter = PolarToCartesian((PetalInnerRadius + PetalOuterRadius) / 2.0, midAngle);
             if (isPinPetal)
             {
-                RenderPositionOptionContent(contentCenter, CreatePinIcon(fg, 20.0), isPinned, fg);
+                var icon = CreatePinIcon(fg, 22.0);
+                PlaceCentered(icon, contentCenter, 22.0, 22.0);
             }
             else if (isCursorPetal)
             {
-                RenderPositionOptionContent(contentCenter, CreateCursorIcon(fg, 20.0), !isPinned, fg);
+                var icon = CreateCursorIcon(fg, 22.0);
+                PlaceCentered(icon, contentCenter, 22.0, 22.0);
             }
             else if (isBackPetal)
             {
@@ -1387,39 +1310,7 @@ public partial class RadialMenuWindow : Window
             BackPetalIndex => ("Назад", (string?)null),
             _ => ("Позиция", (string?)null)
         };
-        RenderCenterCircle(title, sub, EnterSettingsMenu);
-    }
-
-    private void RenderPositionOptionContent(
-        System.Windows.Point center,
-        FrameworkElement icon,
-        bool isActiveMode,
-        SolidColorBrush fg)
-    {
-        var panel = new StackPanel
-        {
-            Orientation = System.Windows.Controls.Orientation.Vertical,
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-            VerticalAlignment = System.Windows.VerticalAlignment.Center,
-            IsHitTestVisible = false
-        };
-
-        icon.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
-        panel.Children.Add(icon);
-
-        if (isActiveMode)
-        {
-            panel.Children.Add(new Ellipse
-            {
-                Width = 5,
-                Height = 5,
-                Fill = fg,
-                HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-                Margin = new Thickness(0, 3, 0, 0)
-            });
-        }
-
-        PlaceCentered(panel, center, 34, 32);
+        RenderCenterCircle(title, sub);
     }
 
     private void RenderPinPositionPicker()
@@ -1435,9 +1326,8 @@ public partial class RadialMenuWindow : Window
                 Stroke = ActiveSurfaceBrush,
                 StrokeThickness = 2.0,
                 StrokeDashArray = new DoubleCollection { 5, 4 },
-                Cursor = System.Windows.Input.Cursors.SizeAll
+                IsHitTestVisible = false
             };
-            footprint.MouseLeftButtonDown += (_, _) => LockPendingPinPosition();
             Canvas.SetLeft(footprint, Center - PetalOuterRadius);
             Canvas.SetTop(footprint, Center - PetalOuterRadius);
             MenuCanvas.Children.Add(footprint);
@@ -1491,7 +1381,7 @@ public partial class RadialMenuWindow : Window
 
             stack.Children.Add(new TextBlock
             {
-                Text = "ЛКМ / клик — сюда",
+                Text = "Нажми крутилку",
                 Foreground = ActiveSurfaceBrush,
                 FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
                 FontSize = 10.5,
@@ -1554,27 +1444,6 @@ public partial class RadialMenuWindow : Window
             }
 
             var petalPath = CreatePetalPath(startAngle, endAngle, fill, stroke, thickness);
-            if (!isEmpty)
-            {
-                petalPath.MouseEnter += (_, _) =>
-                {
-                    if (_selectedIndex != index)
-                    {
-                        _selectedIndex = index;
-                        RenderCurrentView();
-                    }
-                };
-                petalPath.MouseLeftButtonDown += (_, _) =>
-                {
-                    _selectedIndex = index;
-                    HandlePinPickerConfirm();
-                };
-            }
-            else
-            {
-                petalPath.Cursor = System.Windows.Input.Cursors.Arrow;
-            }
-
             MenuCanvas.Children.Add(petalPath);
 
             var contentCenter = PolarToCartesian((PetalInnerRadius + PetalOuterRadius) / 2.0, midAngle);
@@ -1594,13 +1463,7 @@ public partial class RadialMenuWindow : Window
             ? ("Сохранить", "закрепить")
             : ("Отмена", "вернуть");
 
-        // Clicking the center circle resumes moving in case the user wants to adjust the spot.
-        RenderCenterCircle(title, sub, () =>
-        {
-            _isPlacingPinned = true;
-            _pinFollowTimer.Start();
-            RenderCurrentView();
-        });
+        RenderCenterCircle(title, sub);
     }
 
     private void RenderAutostartSettings()
@@ -1651,30 +1514,18 @@ public partial class RadialMenuWindow : Window
             }
 
             var petalPath = CreatePetalPath(startAngle, endAngle, fill, stroke, thickness);
-            petalPath.MouseEnter += (_, _) =>
-            {
-                if (_selectedIndex != index)
-                {
-                    _selectedIndex = index;
-                    RenderCurrentView();
-                }
-            };
-            petalPath.MouseLeftButtonDown += (_, _) =>
-            {
-                _selectedIndex = index;
-                HandleAutostartSettingsConfirm();
-            };
-
             MenuCanvas.Children.Add(petalPath);
 
             var contentCenter = PolarToCartesian((PetalInnerRadius + PetalOuterRadius) / 2.0, midAngle);
             if (isTogglePetal)
             {
-                RenderPositionOptionContent(contentCenter, CreatePowerIcon(fg, 20.0), enabled, fg);
+                var icon = CreatePowerIcon(fg, 22.0);
+                PlaceCentered(icon, contentCenter, 22.0, 22.0);
             }
             else if (isAdminPetal)
             {
-                RenderPositionOptionContent(contentCenter, CreateShieldIcon(fg, 20.0), asAdmin, fg);
+                var icon = CreateShieldIcon(fg, 22.0);
+                PlaceCentered(icon, contentCenter, 22.0, 22.0);
             }
             else if (isBackPetal)
             {
@@ -1707,10 +1558,10 @@ public partial class RadialMenuWindow : Window
             };
         }
 
-        RenderCenterCircle(title, sub, EnterSettingsMenu);
+        RenderCenterCircle(title, sub);
     }
 
-    private void RenderCenterCircle(string title, string? subtitle, Action onClick)
+    private void RenderCenterCircle(string title, string? subtitle)
     {
         var centerCircle = new Ellipse
         {
@@ -1719,9 +1570,8 @@ public partial class RadialMenuWindow : Window
             Fill = SurfaceBrush,
             Stroke = BorderBrushColor,
             StrokeThickness = 2.0,
-            Cursor = System.Windows.Input.Cursors.Hand
+            IsHitTestVisible = false
         };
-        centerCircle.MouseLeftButtonDown += (_, _) => onClick();
 
         Canvas.SetLeft(centerCircle, Center - CenterCircleRadius);
         Canvas.SetTop(centerCircle, Center - CenterCircleRadius);
@@ -1783,7 +1633,7 @@ public partial class RadialMenuWindow : Window
             Stroke = stroke,
             StrokeThickness = strokeThickness,
             StrokeLineJoin = PenLineJoin.Round,
-            Cursor = System.Windows.Input.Cursors.Hand
+            IsHitTestVisible = false
         };
     }
 

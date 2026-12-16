@@ -7,6 +7,7 @@ namespace SoundScrollHub.Native;
 internal static class Win32Helper
 {
     private const int GwlExStyle = -20;
+    private const int WsExTransparent = 0x00000020;
     private const int WsExToolWindow = 0x00000080;
     private const int WsExNoActivate = 0x08000000;
     private const uint MonitorDefaultToNearest = 0x00000002;
@@ -134,7 +135,7 @@ internal static class Win32Helper
     }
 
     /// <summary>
-    /// Marks a WPF window as non-activating and hidden from Alt+Tab.
+    /// Marks a WPF window as non-activating, click-through (mouse-transparent), and hidden from Alt+Tab.
     /// </summary>
     public static void ApplyOverlayWindowStyles(Window window)
     {
@@ -145,7 +146,7 @@ internal static class Win32Helper
         }
 
         var exStyle = GetWindowLong(hwnd, GwlExStyle);
-        SetWindowLong(hwnd, GwlExStyle, exStyle | WsExToolWindow | WsExNoActivate);
+        SetWindowLong(hwnd, GwlExStyle, exStyle | WsExToolWindow | WsExNoActivate | WsExTransparent);
     }
 
     /// <summary>
