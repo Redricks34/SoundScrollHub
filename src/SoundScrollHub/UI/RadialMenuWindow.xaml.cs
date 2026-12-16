@@ -40,7 +40,7 @@ public partial class RadialMenuWindow : Window
     private const double DialOuterRadius = 96.0;
     private const double DialRingRadius = 80.0;
     private const double DialRingThickness = 14.0;
-    private const float VolumeStep = 0.05f; // 5% per knob detent
+    private const float VolumeStep = 0.01f; // 1% per knob detent
 
     // Flat, minimalist high-contrast palette (zero gradients) visible on any background.
     private static readonly SolidColorBrush SurfaceBrush = CreateFrozenBrush(0xEB, 0x18, 0x18, 0x1B);
@@ -158,16 +158,20 @@ public partial class RadialMenuWindow : Window
 
         if (_mode == MenuViewMode.MixerApps)
         {
-            if (nextIndex == PageScrollPetalIndex)
+            var totalPages = GetTotalPages();
+            if (nextIndex == PageScrollPetalIndex && totalPages > 1)
             {
-                // Entered cell 5 from cell 4 (index 3) => Forward; from cell 6 (index 5) => Backward.
+                // Continuous automatic page turning when crossing cell 5:
+                // from cell 4 (index 3) => next page; from cell 6 (index 5) => previous page.
                 if (prevIndex == 3 || delta > 0)
                 {
                     _pageDirection = PageScrollDirection.Forward;
+                    _currentPage = (_currentPage + 1) % totalPages;
                 }
                 else if (prevIndex == 5 || delta < 0)
                 {
                     _pageDirection = PageScrollDirection.Backward;
+                    _currentPage = (_currentPage - 1 + totalPages) % totalPages;
                 }
             }
             else
@@ -460,7 +464,7 @@ public partial class RadialMenuWindow : Window
             var isPagePetal = index == PageScrollPetalIndex;
             var isBackPetal = index == BackPetalIndex;
             var app = (!isPagePetal && !isBackPetal) ? GetAppAtPetalIndex(index) : null;
-            var isEmptySlot = !isPagePetal && !isBackPetal && app == null;
+            var isEmptySlot = (!isPagePetal && !isBackPetal && app == null) || (isPagePetal && totalPages <= 1);
 
             SolidColorBrush fill;
             SolidColorBrush stroke;
@@ -566,8 +570,16 @@ public partial class RadialMenuWindow : Window
         }
         else if (_selectedIndex == PageScrollPetalIndex)
         {
-            centerTop = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
-            centerSub = $"{_currentPage + 1}/{totalPages}";
+            if (totalPages > 1)
+            {
+                centerTop = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
+                centerSub = $"{_currentPage + 1}/{totalPages}";
+            }
+            else
+            {
+                centerTop = "Микшер";
+                centerSub = "1/1";
+            }
         }
         else
         {
@@ -598,7 +610,11 @@ public partial class RadialMenuWindow : Window
         };
 
         string arrowText;
-        if (isSelected && _pageDirection == PageScrollDirection.Forward)
+        if (totalPages <= 1)
+        {
+            arrowText = "—";
+        }
+        else if (isSelected && _pageDirection == PageScrollDirection.Forward)
         {
             arrowText = "»";
         }
@@ -608,7 +624,7 @@ public partial class RadialMenuWindow : Window
         }
         else
         {
-            arrowText = totalPages > 1 ? "« »" : "—";
+            arrowText = "« »";
         }
 
         panel.Children.Add(new TextBlock
@@ -753,18 +769,24 @@ public partial class RadialMenuWindow : Window
         Canvas.SetTop(outerDisc, Center - DialOuterRadius);
         MenuCanvas.Children.Add(outerDisc);
 
+        // WPF Ellipse draws its stroke inside its bounds, while Path draws centered on the arc radius.
+        // Sizing the ellipses to (2 * DialRingRadius + DialRingThickness) aligns their stroke centerline
+        // identically with CreateArcGeometry(DialRingRadius, ...).
+        var ringEllipseSize = (DialRingRadius * 2.0) + DialRingThickness;
+        var ringEllipseOffset = Center - (ringEllipseSize / 2.0);
+
         // Background track ring (full 360 deg)
         var trackRing = new Ellipse
         {
-            Width = DialRingRadius * 2.0,
-            Height = DialRingRadius * 2.0,
+            Width = ringEllipseSize,
+            Height = ringEllipseSize,
             Fill = System.Windows.Media.Brushes.Transparent,
             Stroke = DialTrackBrush,
             StrokeThickness = DialRingThickness,
             IsHitTestVisible = false
         };
-        Canvas.SetLeft(trackRing, Center - DialRingRadius);
-        Canvas.SetTop(trackRing, Center - DialRingRadius);
+        Canvas.SetLeft(trackRing, ringEllipseOffset);
+        Canvas.SetTop(trackRing, ringEllipseOffset);
         MenuCanvas.Children.Add(trackRing);
 
         // Filled progress arc (clockwise from 12 o'clock)
@@ -772,15 +794,15 @@ public partial class RadialMenuWindow : Window
         {
             var fullRing = new Ellipse
             {
-                Width = DialRingRadius * 2.0,
-                Height = DialRingRadius * 2.0,
+                Width = ringEllipseSize,
+                Height = ringEllipseSize,
                 Fill = System.Windows.Media.Brushes.Transparent,
                 Stroke = ActiveSurfaceBrush,
                 StrokeThickness = DialRingThickness,
                 IsHitTestVisible = false
             };
-            Canvas.SetLeft(fullRing, Center - DialRingRadius);
-            Canvas.SetTop(fullRing, Center - DialRingRadius);
+            Canvas.SetLeft(fullRing, ringEllipseOffset);
+            Canvas.SetTop(fullRing, ringEllipseOffset);
             MenuCanvas.Children.Add(fullRing);
         }
         else if (percent > 0)
