@@ -1,0 +1,116 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+
+namespace SoundScrollHub.Native;
+
+internal static class Win32Helper
+{
+    private const int GwlExStyle = -20;
+    private const int WsExToolWindow = 0x00000080;
+    private const int WsExNoActivate = 0x08000000;
+    private const uint MonitorDefaultToNearest = 0x00000002;
+    private const int MdtEffectiveDpi = 0;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PointInt
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RectInt
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int CbSize;
+        public RectInt RcMonitor;
+        public RectInt RcWork;
+        public uint DwFlags;
+    }
+
+    public static PointInt GetCursorPosition()
+    {
+        GetCursorPos(out var pt);
+        return pt;
+    }
+
+    /// <summary>
+    /// Returns the cursor position and the active monitor's working area in WPF DIPs.
+    /// </summary>
+    public static (System.Windows.Point CursorDip, Rect WorkAreaDip) GetCursorAndWorkAreaInDips()
+    {
+        var cursorPx = GetCursorPosition();
+        var hMonitor = MonitorFromPoint(cursorPx, MonitorDefaultToNearest);
+
+        double dpiX = 96.0;
+        double dpiY = 96.0;
+        if (hMonitor != IntPtr.Zero && GetDpiForMonitor(hMonitor, MdtEffectiveDpi, out var x, out var y) == 0)
+        {
+            dpiX = x;
+            dpiY = y;
+        }
+
+        var scaleX = 96.0 / dpiX;
+        var scaleY = 96.0 / dpiY;
+
+        var cursorDip = new System.Windows.Point(cursorPx.X * scaleX, cursorPx.Y * scaleY);
+
+        var monitorInfo = new MonitorInfo { CbSize = Marshal.SizeOf<MonitorInfo>() };
+        if (hMonitor != IntPtr.Zero && GetMonitorInfo(hMonitor, ref monitorInfo))
+        {
+            var r = monitorInfo.RcWork;
+            var workDip = new Rect(
+                r.Left * scaleX,
+                r.Top * scaleY,
+                (r.Right - r.Left) * scaleX,
+                (r.Bottom - r.Top) * scaleY);
+            return (cursorDip, workDip);
+        }
+
+        return (cursorDip, SystemParameters.WorkArea);
+    }
+
+    /// <summary>
+    /// Marks a WPF window as non-activating and hidden from Alt+Tab.
+    /// </summary>
+    public static void ApplyOverlayWindowStyles(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var exStyle = GetWindowLong(hwnd, GwlExStyle);
+        SetWindowLong(hwnd, GwlExStyle, exStyle | WsExToolWindow | WsExNoActivate);
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out PointInt lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(PointInt pt, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+}
