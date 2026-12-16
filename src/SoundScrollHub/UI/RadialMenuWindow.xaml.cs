@@ -1677,36 +1677,42 @@ public partial class RadialMenuWindow : Window
     {
         var canvas = new Canvas { Width = 24, Height = 24 };
 
-        // 8 flat gear teeth around center (12, 12)
+        // 8 symmetric flat gear teeth rotating around exact canvas center (12, 12)
+        const double toothW = 3.6;
+        const double toothH = 4.0;
+        const double toothTop = 1.8;
+        const double toothLeft = 12.0 - (toothW / 2.0);
+
         for (var i = 0; i < 8; i++)
         {
             var angle = i * 45.0;
             var tooth = new System.Windows.Shapes.Rectangle
             {
-                Width = 3.2,
-                Height = 4.2,
+                Width = toothW,
+                Height = toothH,
                 RadiusX = 0.8,
                 RadiusY = 0.8,
-                Fill = brush,
-                RenderTransformOrigin = new System.Windows.Point(0.5, 0.5)
+                Fill = brush
             };
-            Canvas.SetLeft(tooth, 12.0 - 1.6);
-            Canvas.SetTop(tooth, 2.0);
-            tooth.RenderTransform = new RotateTransform(angle, 1.6, 10.0);
+            Canvas.SetLeft(tooth, toothLeft);
+            Canvas.SetTop(tooth, toothTop);
+            // Default RenderTransformOrigin is (0,0), so center (toothW/2, 12 - toothTop) == canvas (12, 12).
+            tooth.RenderTransform = new RotateTransform(angle, toothW / 2.0, 12.0 - toothTop);
             canvas.Children.Add(tooth);
         }
 
-        // Main gear ring
+        // Main gear ring (outer radius 7.2, cleanly overlapping tooth base at 6.2)
+        const double ringSize = 14.4;
         var ring = new Ellipse
         {
-            Width = 13.5,
-            Height = 13.5,
+            Width = ringSize,
+            Height = ringSize,
             Fill = System.Windows.Media.Brushes.Transparent,
             Stroke = brush,
-            StrokeThickness = 3.2
+            StrokeThickness = 3.4
         };
-        Canvas.SetLeft(ring, 12.0 - 6.75);
-        Canvas.SetTop(ring, 12.0 - 6.75);
+        Canvas.SetLeft(ring, 12.0 - (ringSize / 2.0));
+        Canvas.SetTop(ring, 12.0 - (ringSize / 2.0));
         canvas.Children.Add(ring);
 
         return new Viewbox
