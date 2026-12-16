@@ -1,5 +1,8 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Security.Principal;
 using System.Threading;
 using System.Windows;
 using SoundScrollHub.Input;
@@ -11,8 +14,10 @@ namespace SoundScrollHub;
 public partial class App : System.Windows.Application
 {
     private const string SingleInstanceMutexName = "SoundScrollHub.SingleInstance.Mutex";
+    private const string RestartArg = "--restart";
 
     private Mutex? _singleInstanceMutex;
+    private bool _ownsMutex;
     private GlobalKnobHook? _knobHook;
     private RadialMenuWindow? _radialMenu;
     private Forms.NotifyIcon? _trayIcon;
@@ -22,8 +27,19 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
 
-        _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out var createdNew);
-        if (!createdNew)
+        var isRestart = e.Args.Any(a => string.Equals(a, RestartArg, StringComparison.OrdinalIgnoreCase));
+        _singleInstanceMutex = new Mutex(false, SingleInstanceMutexName);
+
+        try
+        {
+            _ownsMutex = _singleInstanceMutex.WaitOne(isRestart ? TimeSpan.FromSeconds(3) : TimeSpan.Zero);
+        }
+        catch (AbandonedMutexException)
+        {
+            _ownsMutex = true;
+        }
+
+        if (!_ownsMutex)
         {
             Shutdown();
             return;
@@ -102,21 +118,78 @@ public partial class App : System.Windows.Application
     private void InitializeTrayIcon()
     {
         _generatedTrayIcon = CreateMinimalTrayIcon();
+        var isAdmin = IsRunningAsAdministrator();
 
         var contextMenu = new Forms.ContextMenuStrip();
         contextMenu.Items.Add("Toggle Menu", null, (_, _) => ToggleMenu());
+
+        if (isAdmin)
+        {
+            var adminItem = new Forms.ToolStripMenuItem("Running as Administrator")
+            {
+                Enabled = false,
+                Checked = true
+            };
+            contextMenu.Items.Add(adminItem);
+        }
+        else
+        {
+            contextMenu.Items.Add("Restart as Administrator", null, (_, _) => RestartAsAdministrator());
+        }
+
         contextMenu.Items.Add(new Forms.ToolStripSeparator());
         contextMenu.Items.Add("Exit", null, (_, _) => Shutdown());
 
         _trayIcon = new Forms.NotifyIcon
         {
             Icon = _generatedTrayIcon,
-            Text = "SoundScrollHub",
+            Text = isAdmin ? "SoundScrollHub (Admin)" : "SoundScrollHub",
             ContextMenuStrip = contextMenu,
             Visible = true
         };
 
         _trayIcon.DoubleClick += (_, _) => ToggleMenu();
+    }
+
+    private void RestartAsAdministrator()
+    {
+        var exePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = RestartArg,
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+
+            Process.Start(startInfo);
+            Shutdown();
+        }
+        catch (Win32Exception)
+        {
+            // User cancelled the UAC prompt — keep the current instance running.
+        }
+    }
+
+    private static bool IsRunningAsAdministrator()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            var principal = new WindowsPrincipal(identity);
+            return principal.IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static Icon CreateMinimalTrayIcon()
@@ -159,6 +232,19 @@ public partial class App : System.Windows.Application
         }
 
         _generatedTrayIcon?.Dispose();
+
+        if (_ownsMutex)
+        {
+            try
+            {
+                _singleInstanceMutex?.ReleaseMutex();
+            }
+            catch
+            {
+                // Ignore if already released.
+            }
+        }
+
         _singleInstanceMutex?.Dispose();
 
         base.OnExit(e);
