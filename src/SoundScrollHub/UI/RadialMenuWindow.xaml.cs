@@ -18,7 +18,8 @@ public partial class RadialMenuWindow : Window
         AppVolumeAdjust,
         SettingsMenu,
         PositionSettings,
-        PinPositionPicker
+        PinPositionPicker,
+        AutostartSettings
     }
 
     private enum PageScrollDirection
@@ -66,8 +67,10 @@ public partial class RadialMenuWindow : Window
 
     private readonly WindowsAudioMixerService _mixerService = new();
     private readonly SettingsService _settingsService = new();
+    private readonly AutostartService _autostartService = new();
     private readonly DispatcherTimer _backConfirmTimer;
     private readonly DispatcherTimer _pinFollowTimer;
+    private bool _isUpdatingAutostart;
 
     private MenuViewMode _mode = MenuViewMode.MainMenu;
     private int _selectedIndex = -1;
@@ -269,6 +272,10 @@ public partial class RadialMenuWindow : Window
             case MenuViewMode.PinPositionPicker:
                 HandlePinPickerConfirm();
                 break;
+
+            case MenuViewMode.AutostartSettings:
+                HandleAutostartSettingsConfirm();
+                break;
         }
     }
 
@@ -290,6 +297,7 @@ public partial class RadialMenuWindow : Window
                 break;
 
             case MenuViewMode.PositionSettings:
+            case MenuViewMode.AutostartSettings:
                 EnterSettingsMenu();
                 break;
 
@@ -499,12 +507,81 @@ public partial class RadialMenuWindow : Window
             _selectedIndex = _settingsService.Current.PositionMode == MenuPositionMode.Pinned ? 0 : 1;
             RenderCurrentView();
         }
+        else if (_selectedIndex == 1)
+        {
+            _mode = MenuViewMode.AutostartSettings;
+            _selectedIndex = 0;
+            RenderCurrentView();
+        }
         else if (_selectedIndex == BackPetalIndex)
         {
             _mode = MenuViewMode.MainMenu;
             _selectedIndex = SettingsPetalIndex;
             RenderCurrentView();
         }
+    }
+
+    private void HandleAutostartSettingsConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            EnterSettingsMenu();
+            return;
+        }
+
+        if (_isUpdatingAutostart)
+        {
+            return;
+        }
+
+        if (_selectedIndex == 0)
+        {
+            var nextEnabled = !_settingsService.Current.AutostartEnabled;
+            var asAdmin = _settingsService.Current.AutostartAsAdmin;
+            ApplyAutostartAsync(nextEnabled, asAdmin);
+        }
+        else if (_selectedIndex == 1)
+        {
+            var nextAsAdmin = !_settingsService.Current.AutostartAsAdmin;
+            var enabled = _settingsService.Current.AutostartEnabled;
+
+            if (enabled)
+            {
+                ApplyAutostartAsync(enabled, nextAsAdmin);
+            }
+            else
+            {
+                _settingsService.Current.AutostartAsAdmin = nextAsAdmin;
+                _settingsService.Save();
+                RenderCurrentView();
+            }
+        }
+    }
+
+    private void ApplyAutostartAsync(bool nextEnabled, bool nextAsAdmin)
+    {
+        _isUpdatingAutostart = true;
+        RenderCurrentView();
+
+        _ = Task.Run(() => _autostartService.Apply(nextEnabled, nextAsAdmin)).ContinueWith(t =>
+        {
+            var success = !t.IsFaulted && !t.IsCanceled && t.Result;
+            Dispatcher.BeginInvoke(() =>
+            {
+                _isUpdatingAutostart = false;
+                if (success)
+                {
+                    _settingsService.Current.AutostartEnabled = nextEnabled;
+                    _settingsService.Current.AutostartAsAdmin = nextAsAdmin;
+                    _settingsService.Save();
+                }
+
+                if (IsVisible)
+                {
+                    RenderCurrentView();
+                }
+            });
+        });
     }
 
     private void HandlePositionSettingsConfirm()
@@ -635,6 +712,10 @@ public partial class RadialMenuWindow : Window
 
             case MenuViewMode.PinPositionPicker:
                 RenderPinPositionPicker();
+                break;
+
+            case MenuViewMode.AutostartSettings:
+                RenderAutostartSettings();
                 break;
         }
     }
@@ -1158,8 +1239,9 @@ public partial class RadialMenuWindow : Window
             var index = i;
             var isSelected = index == _selectedIndex;
             var isPositionPetal = index == 0;
+            var isAutostartPetal = index == 1;
             var isBackPetal = index == BackPetalIndex;
-            var isEmpty = !isPositionPetal && !isBackPetal;
+            var isEmpty = !isPositionPetal && !isAutostartPetal && !isBackPetal;
 
             var midAngle = -90.0 + (i * sectorAngle);
             var startAngle = midAngle - (sweepAngle / 2.0);
@@ -1193,6 +1275,14 @@ public partial class RadialMenuWindow : Window
                 var icon = CreatePinIcon(fg, 22.0);
                 PlaceCentered(icon, contentCenter, 22.0, 22.0);
             }
+            else if (isAutostartPetal)
+            {
+                RenderPositionOptionContent(
+                    contentCenter,
+                    CreatePowerIcon(fg, 20.0),
+                    _settingsService.Current.AutostartEnabled,
+                    fg);
+            }
             else if (isBackPetal)
             {
                 var backLabel = CreateCenteredText("↩", fg, 17, FontWeights.Bold, 28);
@@ -1207,9 +1297,15 @@ public partial class RadialMenuWindow : Window
         }
 
         var modeText = _settingsService.Current.PositionMode == MenuPositionMode.Pinned ? "Закреп." : "Курсор";
+        var autostartSub = !_settingsService.Current.AutostartEnabled
+            ? "Выкл"
+            : _settingsService.Current.AutostartAsAdmin
+                ? "Вкл (Адм)"
+                : "Вкл";
         var (title, sub) = _selectedIndex switch
         {
             0 => ("Позиция", modeText),
+            1 => ("Автозапуск", autostartSub),
             BackPetalIndex => ("Назад", (string?)null),
             _ => ("Настройки", (string?)null)
         };
@@ -1505,6 +1601,113 @@ public partial class RadialMenuWindow : Window
             _pinFollowTimer.Start();
             RenderCurrentView();
         });
+    }
+
+    private void RenderAutostartSettings()
+    {
+        var sectorAngle = 360.0 / PetalCount;
+        var sweepAngle = sectorAngle - PetalGapDegrees;
+        var enabled = _settingsService.Current.AutostartEnabled;
+        var asAdmin = _settingsService.Current.AutostartAsAdmin;
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isSelected = index == _selectedIndex;
+            var isTogglePetal = index == 0;
+            var isAdminPetal = index == 1;
+            var isBackPetal = index == BackPetalIndex;
+            var isEmpty = !isTogglePetal && !isAdminPetal && !isBackPetal;
+
+            var midAngle = -90.0 + (i * sectorAngle);
+            var startAngle = midAngle - (sweepAngle / 2.0);
+            var endAngle = midAngle + (sweepAngle / 2.0);
+
+            SolidColorBrush fill;
+            SolidColorBrush stroke;
+            SolidColorBrush fg;
+            double thickness;
+
+            if (isSelected)
+            {
+                fill = ActiveSurfaceBrush;
+                stroke = ActiveBorderBrush;
+                fg = ActiveTextBrush;
+                thickness = 2.0;
+            }
+            else if (isEmpty)
+            {
+                fill = DimSurfaceBrush;
+                stroke = DimBorderBrush;
+                fg = MutedTextBrush;
+                thickness = 1.25;
+            }
+            else
+            {
+                fill = SurfaceBrush;
+                stroke = BorderBrushColor;
+                fg = TextBrush;
+                thickness = 1.5;
+            }
+
+            var petalPath = CreatePetalPath(startAngle, endAngle, fill, stroke, thickness);
+            petalPath.MouseEnter += (_, _) =>
+            {
+                if (_selectedIndex != index)
+                {
+                    _selectedIndex = index;
+                    RenderCurrentView();
+                }
+            };
+            petalPath.MouseLeftButtonDown += (_, _) =>
+            {
+                _selectedIndex = index;
+                HandleAutostartSettingsConfirm();
+            };
+
+            MenuCanvas.Children.Add(petalPath);
+
+            var contentCenter = PolarToCartesian((PetalInnerRadius + PetalOuterRadius) / 2.0, midAngle);
+            if (isTogglePetal)
+            {
+                RenderPositionOptionContent(contentCenter, CreatePowerIcon(fg, 20.0), enabled, fg);
+            }
+            else if (isAdminPetal)
+            {
+                RenderPositionOptionContent(contentCenter, CreateShieldIcon(fg, 20.0), asAdmin, fg);
+            }
+            else if (isBackPetal)
+            {
+                var backLabel = CreateCenteredText("↩", fg, 17, FontWeights.Bold, 28);
+                backLabel.FontFamily = new System.Windows.Media.FontFamily("Segoe UI Symbol");
+                PlaceCentered(backLabel, contentCenter, 28, 22);
+            }
+            else
+            {
+                var dot = new Ellipse { Width = 5, Height = 5, Fill = DimBorderBrush, IsHitTestVisible = false };
+                PlaceCentered(dot, contentCenter, 5, 5);
+            }
+        }
+
+        string title;
+        string? sub;
+        if (_isUpdatingAutostart)
+        {
+            title = "Автозапуск";
+            sub = "...";
+        }
+        else
+        {
+            (title, sub) = _selectedIndex switch
+            {
+                0 => ("Автозапуск", enabled ? "Включён" : "Выключен"),
+                1 => ("От админа", asAdmin ? "Да" : "Нет"),
+                BackPetalIndex => ("Назад", (string?)null),
+                _ => ("Автозапуск", enabled ? (asAdmin ? "Вкл (Адм)" : "Вкл") : "Выкл")
+            };
+        }
+
+        RenderCenterCircle(title, sub, EnterSettingsMenu);
     }
 
     private void RenderCenterCircle(string title, string? subtitle, Action onClick)
@@ -1815,6 +2018,76 @@ public partial class RadialMenuWindow : Window
             StrokeEndLineCap = PenLineCap.Round
         };
         canvas.Children.Add(cross);
+
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Child = canvas,
+            IsHitTestVisible = false
+        };
+    }
+
+    private static Viewbox CreatePowerIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // Top vertical bar
+        var bar = new Path
+        {
+            Data = Geometry.Parse("M 12,3.5 L 12,11.5"),
+            Stroke = brush,
+            StrokeThickness = 2.4,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        };
+        canvas.Children.Add(bar);
+
+        // Open circle arc from ~-50 deg to ~230 deg
+        var arc = new Path
+        {
+            Data = Geometry.Parse("M 16.6,6.4 A 7.2,7.2 0 1 1 7.4,6.4"),
+            Stroke = brush,
+            StrokeThickness = 2.3,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        };
+        canvas.Children.Add(arc);
+
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Child = canvas,
+            IsHitTestVisible = false
+        };
+    }
+
+    private static Viewbox CreateShieldIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        var shield = new Path
+        {
+            Data = Geometry.Parse("M 12,3 L 19,6 L 19,12.2 C 19,16.4 15.9,19.6 12,21 C 8.1,19.6 5,16.4 5,12.2 L 5,6 Z"),
+            Stroke = brush,
+            StrokeThickness = 2.1,
+            StrokeLineJoin = PenLineJoin.Round,
+            Fill = System.Windows.Media.Brushes.Transparent
+        };
+        canvas.Children.Add(shield);
+
+        // Small check/star bar inside shield
+        var inner = new Path
+        {
+            Data = Geometry.Parse("M 9,12 L 11.2,14.2 L 15.5,9.8"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        };
+        canvas.Children.Add(inner);
 
         return new Viewbox
         {

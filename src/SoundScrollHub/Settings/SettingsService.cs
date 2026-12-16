@@ -15,6 +15,8 @@ public sealed class AppSettings
     public MenuPositionMode PositionMode { get; set; } = MenuPositionMode.FollowCursor;
     public double PinnedCenterX { get; set; }
     public double PinnedCenterY { get; set; }
+    public bool AutostartEnabled { get; set; }
+    public bool AutostartAsAdmin { get; set; }
 }
 
 /// <summary>
