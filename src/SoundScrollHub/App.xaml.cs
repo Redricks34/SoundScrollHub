@@ -41,7 +41,22 @@ public partial class App : System.Windows.Application
 
     private bool OnKnobPressed()
     {
-        Dispatcher.BeginInvoke(ToggleMenu);
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_radialMenu == null)
+            {
+                return;
+            }
+
+            if (_radialMenu.IsMenuOpen)
+            {
+                _radialMenu.HandleConfirmPress();
+            }
+            else
+            {
+                _radialMenu.ShowAtCursor();
+            }
+        });
         return true;
     }
 
@@ -52,7 +67,7 @@ public partial class App : System.Windows.Application
             return false;
         }
 
-        Dispatcher.BeginInvoke(() => _radialMenu.StepSelection(delta));
+        Dispatcher.BeginInvoke(() => _radialMenu.HandleRotate(delta));
         return true;
     }
 
@@ -63,7 +78,7 @@ public partial class App : System.Windows.Application
             return false;
         }
 
-        Dispatcher.BeginInvoke(() => _radialMenu.CloseMenu());
+        Dispatcher.BeginInvoke(() => _radialMenu.HandleEscape());
         return true;
     }
 

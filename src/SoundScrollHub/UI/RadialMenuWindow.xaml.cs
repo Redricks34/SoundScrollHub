@@ -1,35 +1,74 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Windows.Threading;
+using SoundScrollHub.Audio;
 using SoundScrollHub.Native;
 
 namespace SoundScrollHub.UI;
 
 public partial class RadialMenuWindow : Window
 {
+    private enum MenuViewMode
+    {
+        MainMenu,
+        MixerApps,
+        AppVolumeAdjust
+    }
+
+    private enum PageScrollDirection
+    {
+        None,
+        Forward,
+        Backward
+    }
+
     private const int PetalCount = 8;
+    private const int PageScrollPetalIndex = 4; // Cell 5 (1-based)
+    private const int BackPetalIndex = 5;       // Cell 6 (1-based)
+    private static readonly int[] AppSlotPetalIndices = { 0, 1, 2, 3, 6, 7 }; // Cells 1,2,3,4,7,8
+
     private const double CanvasSize = 280.0;
     private const double Center = CanvasSize / 2.0;
 
-    private const double CenterCircleRadius = 32.0;
-    private const double PetalInnerRadius = 44.0;
-    private const double PetalOuterRadius = 124.0;
+    private const double CenterCircleRadius = 38.0;
+    private const double PetalInnerRadius = 48.0;
+    private const double PetalOuterRadius = 126.0;
     private const double PetalGapDegrees = 4.5;
 
-    // Flat, minimalist high-contrast palette (no gradients) visible on dark, light, and colorful backgrounds.
+    private const double DialOuterRadius = 96.0;
+    private const double DialRingRadius = 80.0;
+    private const double DialRingThickness = 14.0;
+    private const float VolumeStep = 0.05f; // 5% per knob detent
+
+    // Flat, minimalist high-contrast palette (zero gradients) visible on any background.
     private static readonly SolidColorBrush SurfaceBrush = CreateFrozenBrush(0xEB, 0x18, 0x18, 0x1B);
+    private static readonly SolidColorBrush DimSurfaceBrush = CreateFrozenBrush(0xB8, 0x18, 0x18, 0x1B);
     private static readonly SolidColorBrush BorderBrushColor = CreateFrozenBrush(0xFF, 0xF4, 0xF4, 0xF5);
+    private static readonly SolidColorBrush DimBorderBrush = CreateFrozenBrush(0xFF, 0x71, 0x71, 0x7A);
     private static readonly SolidColorBrush TextBrush = CreateFrozenBrush(0xFF, 0xF4, 0xF4, 0xF5);
+    private static readonly SolidColorBrush MutedTextBrush = CreateFrozenBrush(0xFF, 0xA1, 0xA1, 0xAA);
 
     private static readonly SolidColorBrush ActiveSurfaceBrush = CreateFrozenBrush(0xFF, 0xF5, 0x9E, 0x0B);
     private static readonly SolidColorBrush ActiveBorderBrush = CreateFrozenBrush(0xFF, 0x18, 0x18, 0x1B);
     private static readonly SolidColorBrush ActiveTextBrush = CreateFrozenBrush(0xFF, 0x18, 0x18, 0x1B);
 
-    private readonly Path[] _petalPaths = new Path[PetalCount];
-    private readonly TextBlock[] _petalLabels = new TextBlock[PetalCount];
+    private static readonly SolidColorBrush ArmedBackBrush = CreateFrozenBrush(0xFF, 0xEF, 0x44, 0x44);
+    private static readonly SolidColorBrush DialTrackBrush = CreateFrozenBrush(0xFF, 0x2E, 0x2E, 0x33);
+
+    private readonly WindowsAudioMixerService _mixerService = new();
+    private readonly DispatcherTimer _backConfirmTimer;
+
+    private MenuViewMode _mode = MenuViewMode.MainMenu;
     private int _selectedIndex = -1;
+
+    // Volume mixer state
+    private List<AudioAppEntry> _audioApps = new();
+    private int _currentPage;
+    private PageScrollDirection _pageDirection = PageScrollDirection.None;
+    private bool _backArmed;
+    private AudioAppEntry? _activeApp;
 
     public bool IsMenuOpen => IsVisible;
 
@@ -37,7 +76,18 @@ public partial class RadialMenuWindow : Window
     {
         InitializeComponent();
         SourceInitialized += (_, _) => Win32Helper.ApplyOverlayWindowStyles(this);
-        BuildRadialGeometry();
+
+        _backConfirmTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
+        _backConfirmTimer.Tick += (_, _) =>
+        {
+            DisarmBackConfirmation();
+            if (IsVisible && _mode == MenuViewMode.MixerApps)
+            {
+                RenderCurrentView();
+            }
+        };
+
+        RenderCurrentView();
     }
 
     public void ShowAtCursor()
@@ -47,124 +97,762 @@ public partial class RadialMenuWindow : Window
         var targetLeft = cursorDip.X - Center;
         var targetTop = cursorDip.Y - Center;
 
-        // Keep the full radial menu inside the active monitor's working area.
         targetLeft = Math.Clamp(targetLeft, workArea.Left, workArea.Right - CanvasSize);
         targetTop = Math.Clamp(targetTop, workArea.Top, workArea.Bottom - CanvasSize);
 
         Left = targetLeft;
         Top = targetTop;
 
-        SetSelectedIndex(-1);
+        _mode = MenuViewMode.MainMenu;
+        _selectedIndex = -1;
+        _activeApp = null;
+        _pageDirection = PageScrollDirection.None;
+        DisarmBackConfirmation();
+
+        RenderCurrentView();
         Show();
     }
 
     public void CloseMenu()
     {
+        DisarmBackConfirmation();
         if (IsVisible)
         {
             Hide();
         }
     }
 
-    public void StepSelection(int delta)
+    public void HandleRotate(int delta)
     {
         if (!IsVisible)
         {
             return;
         }
 
-        if (_selectedIndex < 0)
+        if (_mode == MenuViewMode.AppVolumeAdjust)
         {
-            SetSelectedIndex(delta >= 0 ? 0 : PetalCount - 1);
+            AdjustActiveAppVolume(delta);
             return;
         }
 
-        var next = (_selectedIndex + delta) % PetalCount;
-        if (next < 0)
+        var prevIndex = _selectedIndex;
+        int nextIndex;
+
+        if (_selectedIndex < 0)
         {
-            next += PetalCount;
+            nextIndex = delta >= 0 ? 0 : PetalCount - 1;
+        }
+        else
+        {
+            nextIndex = (_selectedIndex + delta) % PetalCount;
+            if (nextIndex < 0)
+            {
+                nextIndex += PetalCount;
+            }
         }
 
-        SetSelectedIndex(next);
+        if (nextIndex != BackPetalIndex)
+        {
+            DisarmBackConfirmation();
+        }
+
+        if (_mode == MenuViewMode.MixerApps)
+        {
+            if (nextIndex == PageScrollPetalIndex)
+            {
+                // Entered cell 5 from cell 4 (index 3) => Forward; from cell 6 (index 5) => Backward.
+                if (prevIndex == 3 || delta > 0)
+                {
+                    _pageDirection = PageScrollDirection.Forward;
+                }
+                else if (prevIndex == 5 || delta < 0)
+                {
+                    _pageDirection = PageScrollDirection.Backward;
+                }
+            }
+            else
+            {
+                _pageDirection = PageScrollDirection.None;
+            }
+        }
+
+        _selectedIndex = nextIndex;
+        RenderCurrentView();
     }
 
-    private void SetSelectedIndex(int index)
+    public void HandleConfirmPress()
     {
-        _selectedIndex = index;
-
-        for (var i = 0; i < PetalCount; i++)
+        if (!IsVisible)
         {
-            var isSelected = i == _selectedIndex;
-            _petalPaths[i].Fill = isSelected ? ActiveSurfaceBrush : SurfaceBrush;
-            _petalPaths[i].Stroke = isSelected ? ActiveBorderBrush : BorderBrushColor;
-            _petalPaths[i].StrokeThickness = isSelected ? 2.0 : 1.5;
-            _petalLabels[i].Foreground = isSelected ? ActiveTextBrush : TextBrush;
-            _petalLabels[i].FontWeight = isSelected ? FontWeights.Bold : FontWeights.SemiBold;
+            return;
+        }
+
+        switch (_mode)
+        {
+            case MenuViewMode.MainMenu:
+                if (_selectedIndex == 0)
+                {
+                    EnterMixerAppsMode();
+                }
+                else
+                {
+                    CloseMenu();
+                }
+                break;
+
+            case MenuViewMode.MixerApps:
+                HandleMixerConfirmPress();
+                break;
+
+            case MenuViewMode.AppVolumeAdjust:
+                // Confirm volume adjustment and return to the mixer app list.
+                ReturnToMixerAppsFromDial();
+                break;
         }
     }
 
-    private void BuildRadialGeometry()
+    public void HandleEscape()
+    {
+        if (!IsVisible)
+        {
+            return;
+        }
+
+        if (_mode == MenuViewMode.AppVolumeAdjust)
+        {
+            ReturnToMixerAppsFromDial();
+        }
+        else
+        {
+            CloseMenu();
+        }
+    }
+
+    private void EnterMixerAppsMode()
+    {
+        _audioApps = _mixerService.GetAppSessions();
+        _currentPage = 0;
+        _selectedIndex = _audioApps.Count > 0 ? 0 : BackPetalIndex;
+        _pageDirection = PageScrollDirection.None;
+        _activeApp = null;
+        DisarmBackConfirmation();
+
+        _mode = MenuViewMode.MixerApps;
+        RenderCurrentView();
+    }
+
+    private void ReturnToMixerAppsFromDial()
+    {
+        var previousKey = _activeApp?.Key;
+        _audioApps = _mixerService.GetAppSessions();
+        _activeApp = null;
+        _mode = MenuViewMode.MixerApps;
+        DisarmBackConfirmation();
+
+        var totalPages = GetTotalPages();
+        if (_currentPage >= totalPages)
+        {
+            _currentPage = Math.Max(0, totalPages - 1);
+        }
+
+        if (!string.IsNullOrEmpty(previousKey))
+        {
+            var idxInList = _audioApps.FindIndex(a => string.Equals(a.Key, previousKey, StringComparison.OrdinalIgnoreCase));
+            if (idxInList >= 0)
+            {
+                _currentPage = idxInList / AppSlotPetalIndices.Length;
+                var slot = idxInList % AppSlotPetalIndices.Length;
+                _selectedIndex = AppSlotPetalIndices[slot];
+            }
+        }
+
+        RenderCurrentView();
+    }
+
+    private void HandleMixerConfirmPress()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            if (_backArmed)
+            {
+                DisarmBackConfirmation();
+                _mode = MenuViewMode.MainMenu;
+                _selectedIndex = 0;
+                _pageDirection = PageScrollDirection.None;
+                RenderCurrentView();
+            }
+            else
+            {
+                _backArmed = true;
+                _backConfirmTimer.Stop();
+                _backConfirmTimer.Start();
+                RenderCurrentView();
+            }
+            return;
+        }
+
+        DisarmBackConfirmation();
+
+        if (_selectedIndex == PageScrollPetalIndex)
+        {
+            var totalPages = GetTotalPages();
+            if (totalPages > 1)
+            {
+                var step = _pageDirection == PageScrollDirection.Backward ? -1 : 1;
+                _currentPage = (_currentPage + step) % totalPages;
+                if (_currentPage < 0)
+                {
+                    _currentPage += totalPages;
+                }
+                RenderCurrentView();
+            }
+            return;
+        }
+
+        var app = GetAppAtPetalIndex(_selectedIndex);
+        if (app != null)
+        {
+            _activeApp = app;
+            _mode = MenuViewMode.AppVolumeAdjust;
+            RenderCurrentView();
+            return;
+        }
+
+        if (_selectedIndex < 0)
+        {
+            CloseMenu();
+        }
+    }
+
+    private void AdjustActiveAppVolume(int delta)
+    {
+        if (_activeApp == null)
+        {
+            return;
+        }
+
+        var currentPercent = (int)Math.Round(_activeApp.Volume * 100f);
+        var nextPercent = Math.Clamp(currentPercent + (delta * (int)Math.Round(VolumeStep * 100f)), 0, 100);
+        var nextVolume = nextPercent / 100f;
+
+        _mixerService.SetAppVolume(_activeApp, nextVolume, unmuteIfIncreasing: delta > 0);
+        RenderCurrentView();
+    }
+
+    private void DisarmBackConfirmation()
+    {
+        _backArmed = false;
+        _backConfirmTimer.Stop();
+    }
+
+    private int GetTotalPages()
+    {
+        return Math.Max(1, (int)Math.Ceiling(_audioApps.Count / (double)AppSlotPetalIndices.Length));
+    }
+
+    private AudioAppEntry? GetAppAtPetalIndex(int petalIndex)
+    {
+        var slotPos = Array.IndexOf(AppSlotPetalIndices, petalIndex);
+        if (slotPos < 0)
+        {
+            return null;
+        }
+
+        var appIndex = (_currentPage * AppSlotPetalIndices.Length) + slotPos;
+        return appIndex >= 0 && appIndex < _audioApps.Count ? _audioApps[appIndex] : null;
+    }
+
+    private void RenderCurrentView()
     {
         MenuCanvas.Children.Clear();
 
+        switch (_mode)
+        {
+            case MenuViewMode.MainMenu:
+                RenderMainMenu();
+                break;
+
+            case MenuViewMode.MixerApps:
+                RenderMixerApps();
+                break;
+
+            case MenuViewMode.AppVolumeAdjust:
+                RenderAppVolumeDial();
+                break;
+        }
+    }
+
+    private void RenderMainMenu()
+    {
         var sectorAngle = 360.0 / PetalCount;
         var sweepAngle = sectorAngle - PetalGapDegrees;
 
         for (var i = 0; i < PetalCount; i++)
         {
             var index = i;
-            // Start petal 0 centered at the top (-90 deg) and proceed clockwise.
+            var isSelected = index == _selectedIndex;
             var midAngle = -90.0 + (i * sectorAngle);
             var startAngle = midAngle - (sweepAngle / 2.0);
             var endAngle = midAngle + (sweepAngle / 2.0);
 
-            var petalPath = new Path
-            {
-                Data = CreateAnnularSectorGeometry(PetalInnerRadius, PetalOuterRadius, startAngle, endAngle),
-                Fill = SurfaceBrush,
-                Stroke = BorderBrushColor,
-                StrokeThickness = 1.5,
-                StrokeLineJoin = PenLineJoin.Round,
-                Cursor = System.Windows.Input.Cursors.Hand
-            };
+            var petalPath = CreatePetalPath(
+                startAngle,
+                endAngle,
+                isSelected ? ActiveSurfaceBrush : SurfaceBrush,
+                isSelected ? ActiveBorderBrush : BorderBrushColor,
+                isSelected ? 2.0 : 1.5);
 
-            petalPath.MouseEnter += (_, _) => SetSelectedIndex(index);
-            petalPath.MouseLeave += (_, _) =>
+            petalPath.MouseEnter += (_, _) =>
             {
-                if (_selectedIndex == index)
+                if (_selectedIndex != index)
                 {
-                    SetSelectedIndex(-1);
+                    _selectedIndex = index;
+                    RenderCurrentView();
                 }
             };
-            petalPath.MouseLeftButtonDown += (_, _) => CloseMenu();
-
-            _petalPaths[i] = petalPath;
-            MenuCanvas.Children.Add(petalPath);
-
-            var labelRadius = (PetalInnerRadius + PetalOuterRadius) / 2.0;
-            var labelPoint = PolarToCartesian(labelRadius, midAngle);
-
-            var label = new TextBlock
+            petalPath.MouseLeftButtonDown += (_, _) =>
             {
-                Text = (i + 1).ToString(),
-                Foreground = TextBrush,
-                FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
-                FontSize = 14,
-                FontWeight = FontWeights.SemiBold,
-                IsHitTestVisible = false,
-                TextAlignment = TextAlignment.Center,
-                Width = 28,
-                Height = 20
+                _selectedIndex = index;
+                HandleConfirmPress();
             };
 
-            Canvas.SetLeft(label, labelPoint.X - (label.Width / 2.0));
-            Canvas.SetTop(label, labelPoint.Y - (label.Height / 2.0));
+            MenuCanvas.Children.Add(petalPath);
 
-            _petalLabels[i] = label;
-            MenuCanvas.Children.Add(label);
+            var contentCenter = PolarToCartesian((PetalInnerRadius + PetalOuterRadius) / 2.0, midAngle);
+            var fg = isSelected ? ActiveTextBrush : TextBrush;
+
+            if (i == 0)
+            {
+                // Petal 1: Speaker / Volume Mixer icon
+                var speakerIcon = CreateSpeakerIcon(fg, size: 24.0);
+                PlaceCentered(speakerIcon, contentCenter, 24.0, 24.0);
+            }
+            else
+            {
+                var label = CreateCenteredText(
+                    (i + 1).ToString(),
+                    fg,
+                    14,
+                    isSelected ? FontWeights.Bold : FontWeights.SemiBold,
+                    28);
+                PlaceCentered(label, contentCenter, 28, 20);
+            }
         }
 
-        // Simple center circle
+        var centerTitle = _selectedIndex == 0 ? "Микшер" : string.Empty;
+        RenderCenterCircle(centerTitle, null, () => CloseMenu());
+    }
+
+    private void RenderMixerApps()
+    {
+        var sectorAngle = 360.0 / PetalCount;
+        var sweepAngle = sectorAngle - PetalGapDegrees;
+        var totalPages = GetTotalPages();
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isSelected = index == _selectedIndex;
+            var midAngle = -90.0 + (i * sectorAngle);
+            var startAngle = midAngle - (sweepAngle / 2.0);
+            var endAngle = midAngle + (sweepAngle / 2.0);
+
+            var isPagePetal = index == PageScrollPetalIndex;
+            var isBackPetal = index == BackPetalIndex;
+            var app = (!isPagePetal && !isBackPetal) ? GetAppAtPetalIndex(index) : null;
+            var isEmptySlot = !isPagePetal && !isBackPetal && app == null;
+
+            SolidColorBrush fill;
+            SolidColorBrush stroke;
+            SolidColorBrush fg;
+            double strokeThickness;
+
+            if (isBackPetal && _backArmed)
+            {
+                fill = ArmedBackBrush;
+                stroke = ActiveBorderBrush;
+                fg = TextBrush;
+                strokeThickness = 2.0;
+            }
+            else if (isSelected)
+            {
+                fill = ActiveSurfaceBrush;
+                stroke = ActiveBorderBrush;
+                fg = ActiveTextBrush;
+                strokeThickness = 2.0;
+            }
+            else if (isEmptySlot)
+            {
+                fill = DimSurfaceBrush;
+                stroke = DimBorderBrush;
+                fg = MutedTextBrush;
+                strokeThickness = 1.25;
+            }
+            else
+            {
+                fill = SurfaceBrush;
+                stroke = BorderBrushColor;
+                fg = TextBrush;
+                strokeThickness = 1.5;
+            }
+
+            var petalPath = CreatePetalPath(startAngle, endAngle, fill, stroke, strokeThickness);
+
+            petalPath.MouseEnter += (_, _) =>
+            {
+                if (_selectedIndex != index)
+                {
+                    if (index != BackPetalIndex)
+                    {
+                        DisarmBackConfirmation();
+                    }
+
+                    if (index == PageScrollPetalIndex && _pageDirection == PageScrollDirection.None)
+                    {
+                        _pageDirection = PageScrollDirection.Forward;
+                    }
+                    else if (index != PageScrollPetalIndex)
+                    {
+                        _pageDirection = PageScrollDirection.None;
+                    }
+
+                    _selectedIndex = index;
+                    RenderCurrentView();
+                }
+            };
+            petalPath.MouseLeftButtonDown += (_, _) =>
+            {
+                _selectedIndex = index;
+                HandleMixerConfirmPress();
+            };
+
+            MenuCanvas.Children.Add(petalPath);
+
+            var contentCenter = PolarToCartesian((PetalInnerRadius + PetalOuterRadius) / 2.0, midAngle);
+
+            if (isPagePetal)
+            {
+                RenderPageScrollPetalContent(contentCenter, fg, totalPages, isSelected);
+            }
+            else if (isBackPetal)
+            {
+                RenderBackPetalContent(contentCenter, fg);
+            }
+            else if (app != null)
+            {
+                RenderAppPetalContent(contentCenter, app, fg, isSelected);
+            }
+            else
+            {
+                var dot = new Ellipse
+                {
+                    Width = 5,
+                    Height = 5,
+                    Fill = DimBorderBrush,
+                    IsHitTestVisible = false
+                };
+                PlaceCentered(dot, contentCenter, 5, 5);
+            }
+        }
+
+        // Center circle readout for the currently highlighted petal
+        string centerTop;
+        string? centerSub = null;
+
+        if (_selectedIndex == BackPetalIndex)
+        {
+            centerTop = _backArmed ? "Ещё раз" : "Назад";
+            centerSub = _backArmed ? "нажми" : "×2";
+        }
+        else if (_selectedIndex == PageScrollPetalIndex)
+        {
+            centerTop = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
+            centerSub = $"{_currentPage + 1}/{totalPages}";
+        }
+        else
+        {
+            var selectedApp = GetAppAtPetalIndex(_selectedIndex);
+            if (selectedApp != null)
+            {
+                centerTop = Truncate(selectedApp.Name, 10);
+                centerSub = selectedApp.IsMuted ? "MUTE" : $"{(int)Math.Round(selectedApp.Volume * 100)}%";
+            }
+            else
+            {
+                centerTop = "Микшер";
+                centerSub = _audioApps.Count == 0 ? "пусто" : $"{_currentPage + 1}/{totalPages}";
+            }
+        }
+
+        RenderCenterCircle(centerTop, centerSub, () => CloseMenu());
+    }
+
+    private void RenderPageScrollPetalContent(System.Windows.Point center, SolidColorBrush fg, int totalPages, bool isSelected)
+    {
+        var panel = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Vertical,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+
+        string arrowText;
+        if (isSelected && _pageDirection == PageScrollDirection.Forward)
+        {
+            arrowText = "»";
+        }
+        else if (isSelected && _pageDirection == PageScrollDirection.Backward)
+        {
+            arrowText = "«";
+        }
+        else
+        {
+            arrowText = totalPages > 1 ? "« »" : "—";
+        }
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = arrowText,
+            Foreground = fg,
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+            FontSize = 15,
+            FontWeight = FontWeights.Bold,
+            TextAlignment = TextAlignment.Center,
+            LineHeight = 16
+        });
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"{_currentPage + 1}/{totalPages}",
+            Foreground = fg,
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+            FontSize = 10,
+            FontWeight = FontWeights.SemiBold,
+            TextAlignment = TextAlignment.Center
+        });
+
+        PlaceCentered(panel, center, 44, 32);
+    }
+
+    private void RenderBackPetalContent(System.Windows.Point center, SolidColorBrush fg)
+    {
+        var panel = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Vertical,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = "↩",
+            Foreground = fg,
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI Symbol"),
+            FontSize = 16,
+            FontWeight = FontWeights.Bold,
+            TextAlignment = TextAlignment.Center,
+            LineHeight = 17
+        });
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = _backArmed ? "×2!" : "×2",
+            Foreground = fg,
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+            FontSize = 10,
+            FontWeight = FontWeights.Bold,
+            TextAlignment = TextAlignment.Center
+        });
+
+        PlaceCentered(panel, center, 40, 32);
+    }
+
+    private void RenderAppPetalContent(System.Windows.Point center, AudioAppEntry app, SolidColorBrush fg, bool isSelected)
+    {
+        var panel = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Vertical,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+
+        if (app.Icon != null)
+        {
+            panel.Children.Add(new System.Windows.Controls.Image
+            {
+                Source = app.Icon,
+                Width = 22,
+                Height = 22,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 2)
+            });
+        }
+        else if (app.IsSystemSounds)
+        {
+            var icon = CreateSpeakerIcon(fg, size: 20.0);
+            icon.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
+            icon.Margin = new Thickness(0, 0, 0, 2);
+            panel.Children.Add(icon);
+        }
+        else
+        {
+            var initials = string.IsNullOrWhiteSpace(app.Name)
+                ? "?"
+                : app.Name.Substring(0, Math.Min(2, app.Name.Length)).ToUpperInvariant();
+            panel.Children.Add(new TextBlock
+            {
+                Text = initials,
+                Foreground = fg,
+                FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 2, 0, 2)
+            });
+        }
+
+        var volText = app.IsMuted ? "MUTE" : $"{(int)Math.Round(app.Volume * 100)}%";
+        panel.Children.Add(new TextBlock
+        {
+            Text = volText,
+            Foreground = fg,
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+            FontSize = 10,
+            FontWeight = isSelected ? FontWeights.Bold : FontWeights.SemiBold,
+            TextAlignment = TextAlignment.Center
+        });
+
+        PlaceCentered(panel, center, 44, 38);
+    }
+
+    private void RenderAppVolumeDial()
+    {
+        if (_activeApp == null)
+        {
+            return;
+        }
+
+        var volume = Math.Clamp(_activeApp.Volume, 0f, 1f);
+        var percent = (int)Math.Round(volume * 100f);
+
+        // Flat solid background disc with high-contrast outline
+        var outerDisc = new Ellipse
+        {
+            Width = DialOuterRadius * 2.0,
+            Height = DialOuterRadius * 2.0,
+            Fill = SurfaceBrush,
+            Stroke = BorderBrushColor,
+            StrokeThickness = 2.0,
+            Cursor = System.Windows.Input.Cursors.Hand
+        };
+        outerDisc.MouseLeftButtonDown += (_, _) => ReturnToMixerAppsFromDial();
+        Canvas.SetLeft(outerDisc, Center - DialOuterRadius);
+        Canvas.SetTop(outerDisc, Center - DialOuterRadius);
+        MenuCanvas.Children.Add(outerDisc);
+
+        // Background track ring (full 360 deg)
+        var trackRing = new Ellipse
+        {
+            Width = DialRingRadius * 2.0,
+            Height = DialRingRadius * 2.0,
+            Fill = System.Windows.Media.Brushes.Transparent,
+            Stroke = DialTrackBrush,
+            StrokeThickness = DialRingThickness,
+            IsHitTestVisible = false
+        };
+        Canvas.SetLeft(trackRing, Center - DialRingRadius);
+        Canvas.SetTop(trackRing, Center - DialRingRadius);
+        MenuCanvas.Children.Add(trackRing);
+
+        // Filled progress arc (clockwise from 12 o'clock)
+        if (percent >= 100)
+        {
+            var fullRing = new Ellipse
+            {
+                Width = DialRingRadius * 2.0,
+                Height = DialRingRadius * 2.0,
+                Fill = System.Windows.Media.Brushes.Transparent,
+                Stroke = ActiveSurfaceBrush,
+                StrokeThickness = DialRingThickness,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(fullRing, Center - DialRingRadius);
+            Canvas.SetTop(fullRing, Center - DialRingRadius);
+            MenuCanvas.Children.Add(fullRing);
+        }
+        else if (percent > 0)
+        {
+            var sweepDegrees = (percent / 100.0) * 360.0;
+            var arcPath = new Path
+            {
+                Data = CreateArcGeometry(DialRingRadius, -90.0, -90.0 + sweepDegrees),
+                Stroke = ActiveSurfaceBrush,
+                StrokeThickness = DialRingThickness,
+                StrokeStartLineCap = PenLineCap.Flat,
+                StrokeEndLineCap = PenLineCap.Flat,
+                IsHitTestVisible = false
+            };
+            MenuCanvas.Children.Add(arcPath);
+        }
+
+        // Center content: icon, big percentage, app name
+        var centerStack = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Vertical,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+
+        if (_activeApp.Icon != null)
+        {
+            centerStack.Children.Add(new System.Windows.Controls.Image
+            {
+                Source = _activeApp.Icon,
+                Width = 24,
+                Height = 24,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+        }
+        else
+        {
+            var icon = CreateSpeakerIcon(TextBrush, 22.0);
+            icon.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
+            icon.Margin = new Thickness(0, 0, 0, 4);
+            centerStack.Children.Add(icon);
+        }
+
+        centerStack.Children.Add(new TextBlock
+        {
+            Text = _activeApp.IsMuted ? "MUTE" : $"{percent}%",
+            Foreground = TextBrush,
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+            FontSize = 26,
+            FontWeight = FontWeights.Bold,
+            TextAlignment = TextAlignment.Center,
+            LineHeight = 28
+        });
+
+        centerStack.Children.Add(new TextBlock
+        {
+            Text = Truncate(_activeApp.Name, 14),
+            Foreground = MutedTextBrush,
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            TextAlignment = TextAlignment.Center,
+            Margin = new Thickness(0, 2, 0, 0)
+        });
+
+        PlaceCentered(centerStack, new System.Windows.Point(Center, Center), 124, 92);
+    }
+
+    private void RenderCenterCircle(string title, string? subtitle, Action onClick)
+    {
         var centerCircle = new Ellipse
         {
             Width = CenterCircleRadius * 2.0,
@@ -174,11 +862,142 @@ public partial class RadialMenuWindow : Window
             StrokeThickness = 2.0,
             Cursor = System.Windows.Input.Cursors.Hand
         };
-        centerCircle.MouseLeftButtonDown += (_, _) => CloseMenu();
+        centerCircle.MouseLeftButtonDown += (_, _) => onClick();
 
         Canvas.SetLeft(centerCircle, Center - CenterCircleRadius);
         Canvas.SetTop(centerCircle, Center - CenterCircleRadius);
         MenuCanvas.Children.Add(centerCircle);
+
+        if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(subtitle))
+        {
+            return;
+        }
+
+        var stack = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Vertical,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+
+        if (!string.IsNullOrWhiteSpace(title))
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = title,
+                Foreground = TextBrush,
+                FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                TextAlignment = TextAlignment.Center
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(subtitle))
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                Foreground = ActiveSurfaceBrush,
+                FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+                FontSize = 10,
+                FontWeight = FontWeights.Bold,
+                TextAlignment = TextAlignment.Center
+            });
+        }
+
+        PlaceCentered(stack, new System.Windows.Point(Center, Center), CenterCircleRadius * 1.8, 34);
+    }
+
+    private static Path CreatePetalPath(
+        double startAngle,
+        double endAngle,
+        SolidColorBrush fill,
+        SolidColorBrush stroke,
+        double strokeThickness)
+    {
+        return new Path
+        {
+            Data = CreateAnnularSectorGeometry(PetalInnerRadius, PetalOuterRadius, startAngle, endAngle),
+            Fill = fill,
+            Stroke = stroke,
+            StrokeThickness = strokeThickness,
+            StrokeLineJoin = PenLineJoin.Round,
+            Cursor = System.Windows.Input.Cursors.Hand
+        };
+    }
+
+    private static Viewbox CreateSpeakerIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // Flat speaker cone
+        var body = new Path
+        {
+            Data = Geometry.Parse("M 3,9 L 7.5,9 L 13,4.5 L 13,19.5 L 7.5,15 L 3,15 Z"),
+            Fill = brush
+        };
+        canvas.Children.Add(body);
+
+        // Two flat sound wave arcs
+        var wave1 = new Path
+        {
+            Data = Geometry.Parse("M 16,8.5 A 4.8,4.8 0 0 1 16,15.5"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        };
+        canvas.Children.Add(wave1);
+
+        var wave2 = new Path
+        {
+            Data = Geometry.Parse("M 18.8,6 A 8.2,8.2 0 0 1 18.8,18"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        };
+        canvas.Children.Add(wave2);
+
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Child = canvas,
+            IsHitTestVisible = false
+        };
+    }
+
+    private static TextBlock CreateCenteredText(
+        string text,
+        SolidColorBrush fg,
+        double fontSize,
+        FontWeight weight,
+        double width)
+    {
+        return new TextBlock
+        {
+            Text = text,
+            Foreground = fg,
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+            FontSize = fontSize,
+            FontWeight = weight,
+            IsHitTestVisible = false,
+            TextAlignment = TextAlignment.Center,
+            Width = width,
+            Height = 20
+        };
+    }
+
+    private void PlaceCentered(FrameworkElement element, System.Windows.Point center, double width, double height)
+    {
+        element.Width = width;
+        element.Height = height;
+        Canvas.SetLeft(element, center.X - (width / 2.0));
+        Canvas.SetTop(element, center.Y - (height / 2.0));
+        MenuCanvas.Children.Add(element);
     }
 
     private static Geometry CreateAnnularSectorGeometry(
@@ -221,12 +1040,46 @@ public partial class RadialMenuWindow : Window
         return geometry;
     }
 
+    private static Geometry CreateArcGeometry(double radius, double startAngleDeg, double endAngleDeg)
+    {
+        var start = PolarToCartesian(radius, startAngleDeg);
+        var end = PolarToCartesian(radius, endAngleDeg);
+        var isLargeArc = (endAngleDeg - startAngleDeg) > 180.0;
+
+        var geometry = new StreamGeometry();
+        using (var ctx = geometry.Open())
+        {
+            ctx.BeginFigure(start, isFilled: false, isClosed: false);
+            ctx.ArcTo(
+                end,
+                new System.Windows.Size(radius, radius),
+                0,
+                isLargeArc,
+                SweepDirection.Clockwise,
+                isStroked: true,
+                isSmoothJoin: false);
+        }
+
+        geometry.Freeze();
+        return geometry;
+    }
+
     private static System.Windows.Point PolarToCartesian(double radius, double angleDeg)
     {
         var rad = angleDeg * Math.PI / 180.0;
         return new System.Windows.Point(
             Center + (radius * Math.Cos(rad)),
             Center + (radius * Math.Sin(rad)));
+    }
+
+    private static string Truncate(string value, int maxLen)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length <= maxLen)
+        {
+            return value;
+        }
+
+        return value.Substring(0, maxLen - 1) + "…";
     }
 
     private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
