@@ -86,6 +86,54 @@ internal static class Win32Helper
     }
 
     /// <summary>
+    /// Returns the working area (in WPF DIPs) of the monitor nearest to the given DIP point.
+    /// </summary>
+    public static Rect GetWorkAreaForDipPoint(System.Windows.Point pointDip)
+    {
+        // Convert approximate DIPs to physical pixels using primary DPI for MonitorFromPoint lookup.
+        var cursorPx = GetCursorPosition();
+        var hRef = MonitorFromPoint(cursorPx, MonitorDefaultToNearest);
+        double refDpiX = 96.0;
+        double refDpiY = 96.0;
+        if (hRef != IntPtr.Zero && GetDpiForMonitor(hRef, MdtEffectiveDpi, out var rx, out var ry) == 0)
+        {
+            refDpiX = rx;
+            refDpiY = ry;
+        }
+
+        var probePx = new PointInt
+        {
+            X = (int)Math.Round(pointDip.X * (refDpiX / 96.0)),
+            Y = (int)Math.Round(pointDip.Y * (refDpiY / 96.0))
+        };
+
+        var hMonitor = MonitorFromPoint(probePx, MonitorDefaultToNearest);
+        double dpiX = 96.0;
+        double dpiY = 96.0;
+        if (hMonitor != IntPtr.Zero && GetDpiForMonitor(hMonitor, MdtEffectiveDpi, out var x, out var y) == 0)
+        {
+            dpiX = x;
+            dpiY = y;
+        }
+
+        var scaleX = 96.0 / dpiX;
+        var scaleY = 96.0 / dpiY;
+
+        var monitorInfo = new MonitorInfo { CbSize = Marshal.SizeOf<MonitorInfo>() };
+        if (hMonitor != IntPtr.Zero && GetMonitorInfo(hMonitor, ref monitorInfo))
+        {
+            var r = monitorInfo.RcWork;
+            return new Rect(
+                r.Left * scaleX,
+                r.Top * scaleY,
+                (r.Right - r.Left) * scaleX,
+                (r.Bottom - r.Top) * scaleY);
+        }
+
+        return SystemParameters.WorkArea;
+    }
+
+    /// <summary>
     /// Marks a WPF window as non-activating and hidden from Alt+Tab.
     /// </summary>
     public static void ApplyOverlayWindowStyles(Window window)

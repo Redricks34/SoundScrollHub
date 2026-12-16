@@ -5,6 +5,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using SoundScrollHub.Audio;
 using SoundScrollHub.Native;
+using SoundScrollHub.Settings;
 
 namespace SoundScrollHub.UI;
 
@@ -14,7 +15,10 @@ public partial class RadialMenuWindow : Window
     {
         MainMenu,
         MixerApps,
-        AppVolumeAdjust
+        AppVolumeAdjust,
+        SettingsMenu,
+        PositionSettings,
+        PinPositionPicker
     }
 
     private enum PageScrollDirection
@@ -26,8 +30,9 @@ public partial class RadialMenuWindow : Window
 
     private const int PetalCount = 8;
     private const int ExitDoorPetalIndex = 4;   // Cell 5 (1-based) in MainMenu
+    private const int SettingsPetalIndex = 7;   // Cell 8 (1-based) in MainMenu
     private const int PageScrollPetalIndex = 4; // Cell 5 (1-based) in MixerApps
-    private const int BackPetalIndex = 5;       // Cell 6 (1-based) in MixerApps
+    private const int BackPetalIndex = 5;       // Cell 6 (1-based) in submenus
     private static readonly int[] AppSlotPetalIndices = { 0, 1, 2, 3, 6, 7 }; // Cells 1,2,3,4,7,8
 
     private const double CanvasSize = 280.0;
@@ -56,10 +61,13 @@ public partial class RadialMenuWindow : Window
     private static readonly SolidColorBrush ActiveTextBrush = CreateFrozenBrush(0xFF, 0x18, 0x18, 0x1B);
 
     private static readonly SolidColorBrush ArmedBackBrush = CreateFrozenBrush(0xFF, 0xEF, 0x44, 0x44);
+    private static readonly SolidColorBrush ConfirmGreenBrush = CreateFrozenBrush(0xFF, 0x22, 0xC5, 0x5E);
     private static readonly SolidColorBrush DialTrackBrush = CreateFrozenBrush(0xFF, 0x2E, 0x2E, 0x33);
 
     private readonly WindowsAudioMixerService _mixerService = new();
+    private readonly SettingsService _settingsService = new();
     private readonly DispatcherTimer _backConfirmTimer;
+    private readonly DispatcherTimer _pinFollowTimer;
 
     private MenuViewMode _mode = MenuViewMode.MainMenu;
     private int _selectedIndex = -1;
@@ -71,6 +79,13 @@ public partial class RadialMenuWindow : Window
     private PageScrollDirection _pageDirection = PageScrollDirection.None;
     private bool _backArmed;
     private AudioAppEntry? _activeApp;
+
+    // Pin position picker state
+    private bool _isPlacingPinned;
+    private double _pendingPinCenterX;
+    private double _pendingPinCenterY;
+    private double _restoreLeft;
+    private double _restoreTop;
 
     public bool IsMenuOpen => IsVisible;
 
@@ -89,26 +104,37 @@ public partial class RadialMenuWindow : Window
             }
         };
 
+        _pinFollowTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        _pinFollowTimer.Tick += (_, _) => UpdatePinnedPreviewPosition();
+
         RenderCurrentView();
     }
 
     public void ShowAtCursor()
     {
-        var (cursorDip, workArea) = Win32Helper.GetCursorAndWorkAreaInDips();
+        if (_settingsService.Current.PositionMode == MenuPositionMode.Pinned)
+        {
+            var pinnedCenter = new System.Windows.Point(
+                _settingsService.Current.PinnedCenterX,
+                _settingsService.Current.PinnedCenterY);
+            var workArea = Win32Helper.GetWorkAreaForDipPoint(pinnedCenter);
 
-        var targetLeft = cursorDip.X - Center;
-        var targetTop = cursorDip.Y - Center;
+            var targetLeft = Math.Clamp(pinnedCenter.X - Center, workArea.Left, workArea.Right - CanvasSize);
+            var targetTop = Math.Clamp(pinnedCenter.Y - Center, workArea.Top, workArea.Bottom - CanvasSize);
 
-        targetLeft = Math.Clamp(targetLeft, workArea.Left, workArea.Right - CanvasSize);
-        targetTop = Math.Clamp(targetTop, workArea.Top, workArea.Bottom - CanvasSize);
-
-        Left = targetLeft;
-        Top = targetTop;
+            Left = targetLeft;
+            Top = targetTop;
+        }
+        else
+        {
+            MoveWindowToCursor();
+        }
 
         _mode = MenuViewMode.MainMenu;
         _selectedIndex = -1;
         _activeApp = null;
         _pageDirection = PageScrollDirection.None;
+        StopPinFollowTimer();
         DisarmBackConfirmation();
 
         RenderCurrentView();
@@ -118,6 +144,7 @@ public partial class RadialMenuWindow : Window
 
     public void CloseMenu()
     {
+        StopPinFollowTimer();
         DisarmBackConfirmation();
         if (IsVisible)
         {
@@ -135,6 +162,17 @@ public partial class RadialMenuWindow : Window
         if (_mode == MenuViewMode.AppVolumeAdjust)
         {
             AdjustActiveAppVolume(delta);
+            return;
+        }
+
+        if (_mode == MenuViewMode.PinPositionPicker)
+        {
+            if (!_isPlacingPinned)
+            {
+                // Toggle cleanly between Confirm (0) and Cancel (1)
+                _selectedIndex = _selectedIndex == 0 ? 1 : 0;
+                RenderCurrentView();
+            }
             return;
         }
 
@@ -201,6 +239,10 @@ public partial class RadialMenuWindow : Window
                 {
                     EnterMixerAppsMode();
                 }
+                else if (_selectedIndex == SettingsPetalIndex)
+                {
+                    EnterSettingsMenu();
+                }
                 else if (_selectedIndex == ExitDoorPetalIndex || _selectedIndex < 0)
                 {
                     CloseMenu();
@@ -215,6 +257,18 @@ public partial class RadialMenuWindow : Window
                 // Confirm volume adjustment and return to the mixer app list.
                 ReturnToMixerAppsFromDial();
                 break;
+
+            case MenuViewMode.SettingsMenu:
+                HandleSettingsMenuConfirm();
+                break;
+
+            case MenuViewMode.PositionSettings:
+                HandlePositionSettingsConfirm();
+                break;
+
+            case MenuViewMode.PinPositionPicker:
+                HandlePinPickerConfirm();
+                break;
         }
     }
 
@@ -225,13 +279,29 @@ public partial class RadialMenuWindow : Window
             return;
         }
 
-        if (_mode == MenuViewMode.AppVolumeAdjust)
+        switch (_mode)
         {
-            ReturnToMixerAppsFromDial();
-        }
-        else
-        {
-            CloseMenu();
+            case MenuViewMode.AppVolumeAdjust:
+                ReturnToMixerAppsFromDial();
+                break;
+
+            case MenuViewMode.PinPositionPicker:
+                CancelPinPicker();
+                break;
+
+            case MenuViewMode.PositionSettings:
+                EnterSettingsMenu();
+                break;
+
+            case MenuViewMode.SettingsMenu:
+                _mode = MenuViewMode.MainMenu;
+                _selectedIndex = SettingsPetalIndex;
+                RenderCurrentView();
+                break;
+
+            default:
+                CloseMenu();
+                break;
         }
     }
 
@@ -404,6 +474,139 @@ public partial class RadialMenuWindow : Window
         return appIndex >= 0 && appIndex < _audioApps.Count ? _audioApps[appIndex] : null;
     }
 
+    private void MoveWindowToCursor()
+    {
+        var (cursorDip, workArea) = Win32Helper.GetCursorAndWorkAreaInDips();
+        var targetLeft = Math.Clamp(cursorDip.X - Center, workArea.Left, workArea.Right - CanvasSize);
+        var targetTop = Math.Clamp(cursorDip.Y - Center, workArea.Top, workArea.Bottom - CanvasSize);
+        Left = targetLeft;
+        Top = targetTop;
+    }
+
+    private void EnterSettingsMenu()
+    {
+        StopPinFollowTimer();
+        _mode = MenuViewMode.SettingsMenu;
+        _selectedIndex = 0;
+        RenderCurrentView();
+    }
+
+    private void HandleSettingsMenuConfirm()
+    {
+        if (_selectedIndex == 0)
+        {
+            _mode = MenuViewMode.PositionSettings;
+            _selectedIndex = _settingsService.Current.PositionMode == MenuPositionMode.Pinned ? 0 : 1;
+            RenderCurrentView();
+        }
+        else if (_selectedIndex == BackPetalIndex)
+        {
+            _mode = MenuViewMode.MainMenu;
+            _selectedIndex = SettingsPetalIndex;
+            RenderCurrentView();
+        }
+    }
+
+    private void HandlePositionSettingsConfirm()
+    {
+        if (_selectedIndex == 0)
+        {
+            StartPinPositionPicker();
+        }
+        else if (_selectedIndex == 1)
+        {
+            _settingsService.Current.PositionMode = MenuPositionMode.FollowCursor;
+            _settingsService.Save();
+            MoveWindowToCursor();
+            EnterSettingsMenu();
+        }
+        else if (_selectedIndex == BackPetalIndex)
+        {
+            EnterSettingsMenu();
+        }
+    }
+
+    private void StartPinPositionPicker()
+    {
+        _restoreLeft = Left;
+        _restoreTop = Top;
+        _mode = MenuViewMode.PinPositionPicker;
+        _isPlacingPinned = true;
+        _selectedIndex = 0;
+        UpdatePinnedPreviewPosition();
+        _pinFollowTimer.Start();
+        RenderCurrentView();
+    }
+
+    private void UpdatePinnedPreviewPosition()
+    {
+        if (!_isPlacingPinned || !IsVisible)
+        {
+            return;
+        }
+
+        var (cursorDip, workArea) = Win32Helper.GetCursorAndWorkAreaInDips();
+        var targetLeft = Math.Clamp(cursorDip.X - Center, workArea.Left, workArea.Right - CanvasSize);
+        var targetTop = Math.Clamp(cursorDip.Y - Center, workArea.Top, workArea.Bottom - CanvasSize);
+
+        Left = targetLeft;
+        Top = targetTop;
+        _pendingPinCenterX = targetLeft + Center;
+        _pendingPinCenterY = targetTop + Center;
+    }
+
+    private void LockPendingPinPosition()
+    {
+        if (!_isPlacingPinned)
+        {
+            return;
+        }
+
+        UpdatePinnedPreviewPosition();
+        StopPinFollowTimer();
+        _selectedIndex = 0; // Default to Confirm (✓)
+        RenderCurrentView();
+    }
+
+    private void HandlePinPickerConfirm()
+    {
+        if (_isPlacingPinned)
+        {
+            LockPendingPinPosition();
+            return;
+        }
+
+        if (_selectedIndex == 0)
+        {
+            // Save pinned position
+            _settingsService.Current.PositionMode = MenuPositionMode.Pinned;
+            _settingsService.Current.PinnedCenterX = _pendingPinCenterX;
+            _settingsService.Current.PinnedCenterY = _pendingPinCenterY;
+            _settingsService.Save();
+            EnterSettingsMenu();
+        }
+        else
+        {
+            CancelPinPicker();
+        }
+    }
+
+    private void CancelPinPicker()
+    {
+        StopPinFollowTimer();
+        Left = _restoreLeft;
+        Top = _restoreTop;
+        _mode = MenuViewMode.PositionSettings;
+        _selectedIndex = 0;
+        RenderCurrentView();
+    }
+
+    private void StopPinFollowTimer()
+    {
+        _isPlacingPinned = false;
+        _pinFollowTimer.Stop();
+    }
+
     private void RenderCurrentView()
     {
         MenuCanvas.Children.Clear();
@@ -420,6 +623,18 @@ public partial class RadialMenuWindow : Window
 
             case MenuViewMode.AppVolumeAdjust:
                 RenderAppVolumeDial();
+                break;
+
+            case MenuViewMode.SettingsMenu:
+                RenderSettingsMenu();
+                break;
+
+            case MenuViewMode.PositionSettings:
+                RenderPositionSettings();
+                break;
+
+            case MenuViewMode.PinPositionPicker:
+                RenderPinPositionPicker();
                 break;
         }
     }
@@ -475,6 +690,12 @@ public partial class RadialMenuWindow : Window
                 var exitIcon = CreateExitDoorIcon(fg, size: 22.0);
                 PlaceCentered(exitIcon, contentCenter, 22.0, 22.0);
             }
+            else if (i == SettingsPetalIndex)
+            {
+                // Petal 8: Gear icon (Settings)
+                var gearIcon = CreateGearIcon(fg, size: 22.0);
+                PlaceCentered(gearIcon, contentCenter, 22.0, 22.0);
+            }
             else
             {
                 var label = CreateCenteredText(
@@ -491,6 +712,7 @@ public partial class RadialMenuWindow : Window
         {
             0 => "Микшер",
             ExitDoorPetalIndex => "Закрыть",
+            SettingsPetalIndex => "Настройки",
             _ => string.Empty
         };
         RenderCenterCircle(centerTitle, null, () => CloseMenu());
@@ -926,6 +1148,365 @@ public partial class RadialMenuWindow : Window
         PlaceCentered(centerStack, new System.Windows.Point(Center, Center), 124, 92);
     }
 
+    private void RenderSettingsMenu()
+    {
+        var sectorAngle = 360.0 / PetalCount;
+        var sweepAngle = sectorAngle - PetalGapDegrees;
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isSelected = index == _selectedIndex;
+            var isPositionPetal = index == 0;
+            var isBackPetal = index == BackPetalIndex;
+            var isEmpty = !isPositionPetal && !isBackPetal;
+
+            var midAngle = -90.0 + (i * sectorAngle);
+            var startAngle = midAngle - (sweepAngle / 2.0);
+            var endAngle = midAngle + (sweepAngle / 2.0);
+
+            var fill = isSelected ? ActiveSurfaceBrush : (isEmpty ? DimSurfaceBrush : SurfaceBrush);
+            var stroke = isSelected ? ActiveBorderBrush : (isEmpty ? DimBorderBrush : BorderBrushColor);
+            var fg = isSelected ? ActiveTextBrush : (isEmpty ? MutedTextBrush : TextBrush);
+            var thickness = isSelected ? 2.0 : (isEmpty ? 1.25 : 1.5);
+
+            var petalPath = CreatePetalPath(startAngle, endAngle, fill, stroke, thickness);
+            petalPath.MouseEnter += (_, _) =>
+            {
+                if (_selectedIndex != index)
+                {
+                    _selectedIndex = index;
+                    RenderCurrentView();
+                }
+            };
+            petalPath.MouseLeftButtonDown += (_, _) =>
+            {
+                _selectedIndex = index;
+                HandleSettingsMenuConfirm();
+            };
+
+            MenuCanvas.Children.Add(petalPath);
+
+            var contentCenter = PolarToCartesian((PetalInnerRadius + PetalOuterRadius) / 2.0, midAngle);
+            if (isPositionPetal)
+            {
+                var icon = CreatePinIcon(fg, 22.0);
+                PlaceCentered(icon, contentCenter, 22.0, 22.0);
+            }
+            else if (isBackPetal)
+            {
+                var backLabel = CreateCenteredText("↩", fg, 17, FontWeights.Bold, 28);
+                backLabel.FontFamily = new System.Windows.Media.FontFamily("Segoe UI Symbol");
+                PlaceCentered(backLabel, contentCenter, 28, 22);
+            }
+            else
+            {
+                var dot = new Ellipse { Width = 5, Height = 5, Fill = DimBorderBrush, IsHitTestVisible = false };
+                PlaceCentered(dot, contentCenter, 5, 5);
+            }
+        }
+
+        var modeText = _settingsService.Current.PositionMode == MenuPositionMode.Pinned ? "Закреп." : "Курсор";
+        var (title, sub) = _selectedIndex switch
+        {
+            0 => ("Позиция", modeText),
+            BackPetalIndex => ("Назад", (string?)null),
+            _ => ("Настройки", (string?)null)
+        };
+        RenderCenterCircle(title, sub, () =>
+        {
+            _mode = MenuViewMode.MainMenu;
+            _selectedIndex = SettingsPetalIndex;
+            RenderCurrentView();
+        });
+    }
+
+    private void RenderPositionSettings()
+    {
+        var sectorAngle = 360.0 / PetalCount;
+        var sweepAngle = sectorAngle - PetalGapDegrees;
+        var isPinned = _settingsService.Current.PositionMode == MenuPositionMode.Pinned;
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isSelected = index == _selectedIndex;
+            var isPinPetal = index == 0;
+            var isCursorPetal = index == 1;
+            var isBackPetal = index == BackPetalIndex;
+            var isEmpty = !isPinPetal && !isCursorPetal && !isBackPetal;
+
+            var midAngle = -90.0 + (i * sectorAngle);
+            var startAngle = midAngle - (sweepAngle / 2.0);
+            var endAngle = midAngle + (sweepAngle / 2.0);
+
+            var fill = isSelected ? ActiveSurfaceBrush : (isEmpty ? DimSurfaceBrush : SurfaceBrush);
+            var stroke = isSelected ? ActiveBorderBrush : (isEmpty ? DimBorderBrush : BorderBrushColor);
+            var fg = isSelected ? ActiveTextBrush : (isEmpty ? MutedTextBrush : TextBrush);
+            var thickness = isSelected ? 2.0 : (isEmpty ? 1.25 : 1.5);
+
+            var petalPath = CreatePetalPath(startAngle, endAngle, fill, stroke, thickness);
+            petalPath.MouseEnter += (_, _) =>
+            {
+                if (_selectedIndex != index)
+                {
+                    _selectedIndex = index;
+                    RenderCurrentView();
+                }
+            };
+            petalPath.MouseLeftButtonDown += (_, _) =>
+            {
+                _selectedIndex = index;
+                HandlePositionSettingsConfirm();
+            };
+
+            MenuCanvas.Children.Add(petalPath);
+
+            var contentCenter = PolarToCartesian((PetalInnerRadius + PetalOuterRadius) / 2.0, midAngle);
+            if (isPinPetal)
+            {
+                RenderPositionOptionContent(contentCenter, CreatePinIcon(fg, 20.0), isPinned, fg);
+            }
+            else if (isCursorPetal)
+            {
+                RenderPositionOptionContent(contentCenter, CreateCursorIcon(fg, 20.0), !isPinned, fg);
+            }
+            else if (isBackPetal)
+            {
+                var backLabel = CreateCenteredText("↩", fg, 17, FontWeights.Bold, 28);
+                backLabel.FontFamily = new System.Windows.Media.FontFamily("Segoe UI Symbol");
+                PlaceCentered(backLabel, contentCenter, 28, 22);
+            }
+            else
+            {
+                var dot = new Ellipse { Width = 5, Height = 5, Fill = DimBorderBrush, IsHitTestVisible = false };
+                PlaceCentered(dot, contentCenter, 5, 5);
+            }
+        }
+
+        var (title, sub) = _selectedIndex switch
+        {
+            0 => ("Закрепить", isPinned ? "активно" : "выбрать"),
+            1 => ("К курсору", !isPinned ? "активно" : "включить"),
+            BackPetalIndex => ("Назад", (string?)null),
+            _ => ("Позиция", (string?)null)
+        };
+        RenderCenterCircle(title, sub, EnterSettingsMenu);
+    }
+
+    private void RenderPositionOptionContent(
+        System.Windows.Point center,
+        FrameworkElement icon,
+        bool isActiveMode,
+        SolidColorBrush fg)
+    {
+        var panel = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Vertical,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+
+        icon.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
+        panel.Children.Add(icon);
+
+        if (isActiveMode)
+        {
+            panel.Children.Add(new Ellipse
+            {
+                Width = 5,
+                Height = 5,
+                Fill = fg,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                Margin = new Thickness(0, 3, 0, 0)
+            });
+        }
+
+        PlaceCentered(panel, center, 34, 32);
+    }
+
+    private void RenderPinPositionPicker()
+    {
+        if (_isPlacingPinned)
+        {
+            // Full wheel footprint outline so the user sees exact placement
+            var footprint = new Ellipse
+            {
+                Width = PetalOuterRadius * 2.0,
+                Height = PetalOuterRadius * 2.0,
+                Fill = DimSurfaceBrush,
+                Stroke = ActiveSurfaceBrush,
+                StrokeThickness = 2.0,
+                StrokeDashArray = new DoubleCollection { 5, 4 },
+                Cursor = System.Windows.Input.Cursors.SizeAll
+            };
+            footprint.MouseLeftButtonDown += (_, _) => LockPendingPinPosition();
+            Canvas.SetLeft(footprint, Center - PetalOuterRadius);
+            Canvas.SetTop(footprint, Center - PetalOuterRadius);
+            MenuCanvas.Children.Add(footprint);
+
+            // Center instruction badge
+            var innerDisc = new Ellipse
+            {
+                Width = 148,
+                Height = 148,
+                Fill = SurfaceBrush,
+                Stroke = BorderBrushColor,
+                StrokeThickness = 2.0,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(innerDisc, Center - 74);
+            Canvas.SetTop(innerDisc, Center - 74);
+            MenuCanvas.Children.Add(innerDisc);
+
+            var stack = new StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Vertical,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                VerticalAlignment = System.Windows.VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+
+            var pinIcon = CreatePinIcon(ActiveSurfaceBrush, 22.0);
+            pinIcon.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
+            pinIcon.Margin = new Thickness(0, 0, 0, 6);
+            stack.Children.Add(pinIcon);
+
+            stack.Children.Add(new TextBlock
+            {
+                Text = "Двигай мышкой",
+                Foreground = TextBrush,
+                FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                TextAlignment = TextAlignment.Center
+            });
+
+            stack.Children.Add(new TextBlock
+            {
+                Text = "Панель следует\nза курсором",
+                Foreground = MutedTextBrush,
+                FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+                FontSize = 10.5,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 3, 0, 6)
+            });
+
+            stack.Children.Add(new TextBlock
+            {
+                Text = "ЛКМ / клик — сюда",
+                Foreground = ActiveSurfaceBrush,
+                FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                TextAlignment = TextAlignment.Center
+            });
+
+            PlaceCentered(stack, new System.Windows.Point(Center, Center), 132, 112);
+            return;
+        }
+
+        // Phase 2: Frozen at chosen spot — confirm (✓) or cancel (✕)
+        var sectorAngle = 360.0 / PetalCount;
+        var sweepAngle = sectorAngle - PetalGapDegrees;
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isConfirm = index == 0;
+            var isCancel = index == 1;
+            var isSelected = index == _selectedIndex;
+            var isEmpty = !isConfirm && !isCancel;
+
+            var midAngle = -90.0 + (i * sectorAngle);
+            var startAngle = midAngle - (sweepAngle / 2.0);
+            var endAngle = midAngle + (sweepAngle / 2.0);
+
+            SolidColorBrush fill;
+            SolidColorBrush stroke;
+            SolidColorBrush fg;
+            double thickness;
+
+            if (isConfirm && isSelected)
+            {
+                fill = ConfirmGreenBrush;
+                stroke = ActiveBorderBrush;
+                fg = ActiveTextBrush;
+                thickness = 2.0;
+            }
+            else if (isCancel && isSelected)
+            {
+                fill = ArmedBackBrush;
+                stroke = ActiveBorderBrush;
+                fg = TextBrush;
+                thickness = 2.0;
+            }
+            else if (isEmpty)
+            {
+                fill = DimSurfaceBrush;
+                stroke = DimBorderBrush;
+                fg = MutedTextBrush;
+                thickness = 1.25;
+            }
+            else
+            {
+                fill = SurfaceBrush;
+                stroke = BorderBrushColor;
+                fg = TextBrush;
+                thickness = 1.5;
+            }
+
+            var petalPath = CreatePetalPath(startAngle, endAngle, fill, stroke, thickness);
+            if (!isEmpty)
+            {
+                petalPath.MouseEnter += (_, _) =>
+                {
+                    if (_selectedIndex != index)
+                    {
+                        _selectedIndex = index;
+                        RenderCurrentView();
+                    }
+                };
+                petalPath.MouseLeftButtonDown += (_, _) =>
+                {
+                    _selectedIndex = index;
+                    HandlePinPickerConfirm();
+                };
+            }
+            else
+            {
+                petalPath.Cursor = System.Windows.Input.Cursors.Arrow;
+            }
+
+            MenuCanvas.Children.Add(petalPath);
+
+            var contentCenter = PolarToCartesian((PetalInnerRadius + PetalOuterRadius) / 2.0, midAngle);
+            if (isConfirm)
+            {
+                var checkIcon = CreateCheckIcon(fg, 22.0);
+                PlaceCentered(checkIcon, contentCenter, 22.0, 22.0);
+            }
+            else if (isCancel)
+            {
+                var crossIcon = CreateCrossIcon(fg, 20.0);
+                PlaceCentered(crossIcon, contentCenter, 20.0, 20.0);
+            }
+        }
+
+        var (title, sub) = _selectedIndex == 0
+            ? ("Сохранить", "закрепить")
+            : ("Отмена", "вернуть");
+
+        // Clicking the center circle resumes moving in case the user wants to adjust the spot.
+        RenderCenterCircle(title, sub, () =>
+        {
+            _isPlacingPinned = true;
+            _pinFollowTimer.Start();
+            RenderCurrentView();
+        });
+    }
+
     private void RenderCenterCircle(string title, string? subtitle, Action onClick)
     {
         var centerCircle = new Ellipse
@@ -1082,6 +1663,152 @@ public partial class RadialMenuWindow : Window
             StrokeLineJoin = PenLineJoin.Round
         };
         canvas.Children.Add(arrowHead);
+
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Child = canvas,
+            IsHitTestVisible = false
+        };
+    }
+
+    private static Viewbox CreateGearIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // 8 flat gear teeth around center (12, 12)
+        for (var i = 0; i < 8; i++)
+        {
+            var angle = i * 45.0;
+            var tooth = new System.Windows.Shapes.Rectangle
+            {
+                Width = 3.2,
+                Height = 4.2,
+                RadiusX = 0.8,
+                RadiusY = 0.8,
+                Fill = brush,
+                RenderTransformOrigin = new System.Windows.Point(0.5, 0.5)
+            };
+            Canvas.SetLeft(tooth, 12.0 - 1.6);
+            Canvas.SetTop(tooth, 2.0);
+            tooth.RenderTransform = new RotateTransform(angle, 1.6, 10.0);
+            canvas.Children.Add(tooth);
+        }
+
+        // Main gear ring
+        var ring = new Ellipse
+        {
+            Width = 13.5,
+            Height = 13.5,
+            Fill = System.Windows.Media.Brushes.Transparent,
+            Stroke = brush,
+            StrokeThickness = 3.2
+        };
+        Canvas.SetLeft(ring, 12.0 - 6.75);
+        Canvas.SetTop(ring, 12.0 - 6.75);
+        canvas.Children.Add(ring);
+
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Child = canvas,
+            IsHitTestVisible = false
+        };
+    }
+
+    private static Viewbox CreatePinIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // Minimalist map/anchor pin shape
+        var pin = new Path
+        {
+            Data = Geometry.Parse("M 12,3 C 8.1,3 5,6.1 5,10 C 5,15.2 12,21 12,21 C 12,21 19,15.2 19,10 C 19,6.1 15.9,3 12,3 Z"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeLineJoin = PenLineJoin.Round,
+            Fill = System.Windows.Media.Brushes.Transparent
+        };
+        canvas.Children.Add(pin);
+
+        var dot = new Ellipse
+        {
+            Width = 5.0,
+            Height = 5.0,
+            Fill = brush
+        };
+        Canvas.SetLeft(dot, 9.5);
+        Canvas.SetTop(dot, 7.5);
+        canvas.Children.Add(dot);
+
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Child = canvas,
+            IsHitTestVisible = false
+        };
+    }
+
+    private static Viewbox CreateCursorIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        var arrow = new Path
+        {
+            Data = Geometry.Parse("M 6,4 L 6,19 L 10.5,14.8 L 13.8,20.5 L 16.2,19.2 L 13,13.6 L 18.5,13.2 Z"),
+            Fill = brush
+        };
+        canvas.Children.Add(arrow);
+
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Child = canvas,
+            IsHitTestVisible = false
+        };
+    }
+
+    private static Viewbox CreateCheckIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        var check = new Path
+        {
+            Data = Geometry.Parse("M 4.5,12.5 L 9.5,17.5 L 19.5,6.5"),
+            Stroke = brush,
+            StrokeThickness = 2.8,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        };
+        canvas.Children.Add(check);
+
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Child = canvas,
+            IsHitTestVisible = false
+        };
+    }
+
+    private static Viewbox CreateCrossIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        var cross = new Path
+        {
+            Data = Geometry.Parse("M 6,6 L 18,18 M 18,6 L 6,18"),
+            Stroke = brush,
+            StrokeThickness = 2.6,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        };
+        canvas.Children.Add(cross);
 
         return new Viewbox
         {
