@@ -113,6 +113,7 @@ public partial class RadialMenuWindow : Window
 
         RenderCurrentView();
         Show();
+        Win32Helper.BringToTopMostNoActivate(this);
     }
 
     public void CloseMenu()

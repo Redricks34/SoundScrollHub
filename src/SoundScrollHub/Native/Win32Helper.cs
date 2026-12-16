@@ -12,6 +12,12 @@ internal static class Win32Helper
     private const uint MonitorDefaultToNearest = 0x00000002;
     private const int MdtEffectiveDpi = 0;
 
+    private static readonly IntPtr HwndTopMost = new(-1);
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpShowWindow = 0x0040;
+
     [StructLayout(LayoutKind.Sequential)]
     public struct PointInt
     {
@@ -94,6 +100,28 @@ internal static class Win32Helper
         SetWindowLong(hwnd, GwlExStyle, exStyle | WsExToolWindow | WsExNoActivate);
     }
 
+    /// <summary>
+    /// Re-asserts HWND_TOPMOST without activating the window so the overlay rises above
+    /// the taskbar and other topmost windows (e.g. PiP players) every time it opens.
+    /// </summary>
+    public static void BringToTopMostNoActivate(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        SetWindowPos(
+            hwnd,
+            HwndTopMost,
+            0,
+            0,
+            0,
+            0,
+            SwpNoMove | SwpNoSize | SwpNoActivate | SwpShowWindow);
+    }
+
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetCursorPos(out PointInt lpPoint);
@@ -113,4 +141,15 @@ internal static class Win32Helper
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(
+        IntPtr hWnd,
+        IntPtr hWndInsertAfter,
+        int x,
+        int y,
+        int cx,
+        int cy,
+        uint uFlags);
 }
