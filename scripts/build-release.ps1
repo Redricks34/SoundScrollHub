@@ -38,10 +38,10 @@ $themesDir = Join-Path $stageDir "themes"
 New-Item -ItemType Directory -Path $themesDir -Force | Out-Null
 
 $themesReadme = @"
-SoundScrollHub - Themes (Resource Packs)
-========================================
+SoundScrollHub - Themes
+=======================
 
-Drop theme pack folders here, just like Minecraft resource packs!
+Drop theme folders here to customize colors, icons, and petals.
 
 Example structure:
   themes/
