@@ -29,7 +29,8 @@ public sealed class UpdateService
 {
     private const string LatestReleaseApiUrl = "https://api.github.com/repos/Redricks34/SoundScrollHub/releases/latest";
 
-    private static readonly HttpClient Http = CreateHttpClient();
+    private static readonly HttpClient ApiHttp = CreateApiHttpClient();
+    private static readonly HttpClient DownloadHttp = CreateDownloadHttpClient();
 
     public Version CurrentVersion { get; }
     public string CurrentVersionTag => $"v{CurrentVersion.Major}.{CurrentVersion.Minor}.{CurrentVersion.Build}";
@@ -80,9 +81,10 @@ public sealed class UpdateService
 
         try
         {
-            using var response = await Http.GetAsync(LatestReleaseApiUrl).ConfigureAwait(false);
+            using var response = await ApiHttp.GetAsync(LatestReleaseApiUrl).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
+                LogUpdateError($"CheckForUpdates HTTP {(int)response.StatusCode}");
                 SetState(UpdateStatus.Error, error: $"HTTP {(int)response.StatusCode}");
                 return null;
             }
@@ -130,6 +132,7 @@ public sealed class UpdateService
         }
         catch (Exception ex)
         {
+            LogUpdateError($"CheckForUpdates failed: {ex}");
             SetState(UpdateStatus.Error, error: ex.Message);
             return null;
         }
@@ -174,7 +177,7 @@ public sealed class UpdateService
 
             SetState(UpdateStatus.Downloading, progress: 0, error: null);
 
-            using (var response = await Http.GetAsync(release.DownloadUrl, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false))
+            using (var response = await DownloadHttp.GetAsync(release.DownloadUrl, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false))
             {
                 response.EnsureSuccessStatusCode();
                 var totalBytes = response.Content.Headers.ContentLength ?? -1L;
@@ -253,6 +256,7 @@ public sealed class UpdateService
         }
         catch (Exception ex)
         {
+            LogUpdateError($"DownloadAndInstall failed: {ex}");
             SetState(UpdateStatus.Error, error: ex.Message);
             return false;
         }
@@ -291,14 +295,48 @@ public sealed class UpdateService
         return false;
     }
 
-    private static HttpClient CreateHttpClient()
+    private static HttpClient CreateApiHttpClient()
     {
         var client = new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(30)
+            Timeout = TimeSpan.FromSeconds(20)
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("SoundScrollHub-Updater/1.0");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
+    }
+
+    private static HttpClient CreateDownloadHttpClient()
+    {
+        var handler = new HttpClientHandler
+        {
+            AllowAutoRedirect = true,
+            AutomaticDecompression = System.Net.DecompressionMethods.None
+        };
+        var client = new HttpClient(handler)
+        {
+            Timeout = TimeSpan.FromMinutes(10)
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("SoundScrollHub-Updater/1.0");
+        client.DefaultRequestHeaders.Accept.ParseAdd("*/*");
+        return client;
+    }
+
+    private static void LogUpdateError(string message)
+    {
+        try
+        {
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "SoundScrollHub");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(
+                Path.Combine(dir, "update.log"),
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}\r\n");
+        }
+        catch
+        {
+            // Ignore logging failures.
+        }
     }
 }
