@@ -59,6 +59,7 @@ public partial class RadialMenuWindow : Window
     private const double PetalOuterRadius = 122.0;
     private const double PetalGapDegrees = 3.6;
     private const double SelectedPopOutDistance = 8.0;
+    private const double PetalTuckDistance = 38.0;
 
     private const double DialOuterRadius = 96.0;
     private const double DialRingRadius = 80.0;
@@ -66,6 +67,7 @@ public partial class RadialMenuWindow : Window
 
     private static readonly Duration PetalSlideDuration = new(TimeSpan.FromMilliseconds(135));
     private static readonly IEasingFunction PetalSlideEase = new CubicEase { EasingMode = EasingMode.EaseOut };
+    private static readonly IEasingFunction PetalTuckEase = new CubicEase { EasingMode = EasingMode.EaseIn };
 
     // Modern crisp sans-serif stack with Windows 11 Segoe UI Variable optical display font.
     private static readonly System.Windows.Media.FontFamily UiFont =
@@ -101,8 +103,12 @@ public partial class RadialMenuWindow : Window
 
     // Persistent petal slots for retargetable slide-out transitions within the current view
     private PetalVisualSlot?[] _petalSlots = new PetalVisualSlot?[PetalCount];
+    private Canvas? _centerContainer;
+    private ScaleTransform? _centerScale;
     private TextBlock? _centerTitleBlock;
     private TextBlock? _centerSubtitleBlock;
+    private bool _isClosing;
+    private int _transitionGeneration;
 
     // Volume mixer state
     private List<AudioAppEntry> _audioApps = new();
@@ -122,7 +128,7 @@ public partial class RadialMenuWindow : Window
     // Volume step picker state
     private int _pendingVolumeStep = 1;
 
-    public bool IsMenuOpen => IsVisible;
+    public bool IsMenuOpen => IsVisible && !_isClosing;
 
     public RadialMenuWindow()
     {
@@ -169,22 +175,176 @@ public partial class RadialMenuWindow : Window
         _selectedIndex = -1;
         _activeApp = null;
         _pageDirection = PageScrollDirection.None;
+        _isClosing = false;
+        _transitionGeneration++;
         StopPinFollowTimer();
         DisarmBackConfirmation();
+
+        MenuCanvas.BeginAnimation(OpacityProperty, null);
+        MenuCanvas.Opacity = 1.0;
 
         RenderCurrentView();
         Show();
         Win32Helper.BringToTopMostNoActivate(this);
+        PlayOpenAnimation();
     }
 
     public void CloseMenu()
     {
         StopPinFollowTimer();
         DisarmBackConfirmation();
-        if (IsVisible)
+
+        if (!IsVisible || _isClosing)
+        {
+            return;
+        }
+
+        if (!SystemParameters.ClientAreaAnimation)
         {
             Hide();
+            return;
         }
+
+        _isClosing = true;
+        var gen = ++_transitionGeneration;
+        PlayCloseAnimation(gen);
+    }
+
+    private void PlayOpenAnimation()
+    {
+        if (!SystemParameters.ClientAreaAnimation || _centerContainer == null || _centerScale == null)
+        {
+            return;
+        }
+
+        // 1. Center circle fades and scales in smoothly first (85ms)
+        _centerContainer.Opacity = 0.0;
+        _centerScale.ScaleX = 0.88;
+        _centerScale.ScaleY = 0.88;
+
+        var centerDuration = new Duration(TimeSpan.FromMilliseconds(85));
+        _centerContainer.BeginAnimation(
+            OpacityProperty,
+            new DoubleAnimation(0.0, 1.0, centerDuration) { EasingFunction = PetalSlideEase });
+        _centerScale.BeginAnimation(
+            ScaleTransform.ScaleXProperty,
+            new DoubleAnimation(0.88, 1.0, centerDuration) { EasingFunction = PetalSlideEase });
+        _centerScale.BeginAnimation(
+            ScaleTransform.ScaleYProperty,
+            new DoubleAnimation(0.88, 1.0, centerDuration) { EasingFunction = PetalSlideEase });
+
+        // 2. Petals 1 -> 8 emerge in quick clockwise succession from tucked inward positions
+        const double baseDelayMs = 32.0;
+        const double staggerMs = 16.0;
+        var slideDuration = new Duration(TimeSpan.FromMilliseconds(95));
+        var fadeDuration = new Duration(TimeSpan.FromMilliseconds(65));
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var slot = _petalSlots[i];
+            if (slot == null)
+            {
+                continue;
+            }
+
+            var delay = TimeSpan.FromMilliseconds(baseDelayMs + (i * staggerMs));
+            var fromX = -slot.UnitX * PetalTuckDistance;
+            var fromY = -slot.UnitY * PetalTuckDistance;
+            var toOffset = i == _selectedIndex ? SelectedPopOutDistance : 0.0;
+            var toX = slot.UnitX * toOffset;
+            var toY = slot.UnitY * toOffset;
+
+            slot.Container.Opacity = 0.0;
+            slot.Transform.X = fromX;
+            slot.Transform.Y = fromY;
+
+            slot.Container.BeginAnimation(
+                OpacityProperty,
+                new DoubleAnimation(0.0, 1.0, fadeDuration) { BeginTime = delay, EasingFunction = PetalSlideEase });
+            slot.Transform.BeginAnimation(
+                TranslateTransform.XProperty,
+                new DoubleAnimation(fromX, toX, slideDuration) { BeginTime = delay, EasingFunction = PetalSlideEase });
+            slot.Transform.BeginAnimation(
+                TranslateTransform.YProperty,
+                new DoubleAnimation(fromY, toY, slideDuration) { BeginTime = delay, EasingFunction = PetalSlideEase });
+        }
+    }
+
+    private void PlayCloseAnimation(int generation)
+    {
+        var hasPetals = _centerContainer != null && _centerScale != null && _petalSlots.Any(s => s != null);
+        if (!hasPetals)
+        {
+            // Dial or placing overlay: crisp 100ms fade out
+            var fade = new DoubleAnimation(1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(100)))
+            {
+                EasingFunction = PetalTuckEase
+            };
+            fade.Completed += (_, _) => FinishCloseIfCurrent(generation);
+            MenuCanvas.BeginAnimation(OpacityProperty, fade);
+            return;
+        }
+
+        // 1. Petals 8 -> 1 tuck back inward in reverse order
+        const double staggerMs = 14.0;
+        var tuckDuration = new Duration(TimeSpan.FromMilliseconds(80));
+        var fadeDuration = new Duration(TimeSpan.FromMilliseconds(70));
+
+        for (var i = PetalCount - 1; i >= 0; i--)
+        {
+            var slot = _petalSlots[i];
+            if (slot == null)
+            {
+                continue;
+            }
+
+            var reverseOrder = (PetalCount - 1) - i;
+            var delay = TimeSpan.FromMilliseconds(reverseOrder * staggerMs);
+            var toX = -slot.UnitX * PetalTuckDistance;
+            var toY = -slot.UnitY * PetalTuckDistance;
+
+            slot.Transform.BeginAnimation(
+                TranslateTransform.XProperty,
+                new DoubleAnimation(toX, tuckDuration) { BeginTime = delay, EasingFunction = PetalTuckEase });
+            slot.Transform.BeginAnimation(
+                TranslateTransform.YProperty,
+                new DoubleAnimation(toY, tuckDuration) { BeginTime = delay, EasingFunction = PetalTuckEase });
+            slot.Container.BeginAnimation(
+                OpacityProperty,
+                new DoubleAnimation(0.0, fadeDuration) { BeginTime = delay, EasingFunction = PetalTuckEase });
+        }
+
+        // 2. Center circle fades & shrinks gently right as the last petals tuck in
+        var centerDelay = TimeSpan.FromMilliseconds(110);
+        var centerDuration = new Duration(TimeSpan.FromMilliseconds(75));
+
+        var centerFade = new DoubleAnimation(0.0, centerDuration)
+        {
+            BeginTime = centerDelay,
+            EasingFunction = PetalTuckEase
+        };
+        centerFade.Completed += (_, _) => FinishCloseIfCurrent(generation);
+
+        _centerContainer!.BeginAnimation(OpacityProperty, centerFade);
+        _centerScale!.BeginAnimation(
+            ScaleTransform.ScaleXProperty,
+            new DoubleAnimation(0.88, centerDuration) { BeginTime = centerDelay, EasingFunction = PetalTuckEase });
+        _centerScale!.BeginAnimation(
+            ScaleTransform.ScaleYProperty,
+            new DoubleAnimation(0.88, centerDuration) { BeginTime = centerDelay, EasingFunction = PetalTuckEase });
+    }
+
+    private void FinishCloseIfCurrent(int generation)
+    {
+        if (generation != _transitionGeneration)
+        {
+            return;
+        }
+
+        _isClosing = false;
+        Hide();
+        MenuCanvas.BeginAnimation(OpacityProperty, null);
+        MenuCanvas.Opacity = 1.0;
     }
 
     public void HandleRotate(int delta)
@@ -755,6 +915,8 @@ public partial class RadialMenuWindow : Window
     {
         MenuCanvas.Children.Clear();
         _petalSlots = new PetalVisualSlot?[PetalCount];
+        _centerContainer = null;
+        _centerScale = null;
         _centerTitleBlock = null;
         _centerSubtitleBlock = null;
 
@@ -836,6 +998,8 @@ public partial class RadialMenuWindow : Window
 
             if (allowMotion)
             {
+                slot.Container.BeginAnimation(OpacityProperty, null);
+                slot.Container.Opacity = 1.0;
                 slot.Transform.BeginAnimation(
                     TranslateTransform.XProperty,
                     new DoubleAnimation(targetX, PetalSlideDuration) { EasingFunction = PetalSlideEase });
@@ -1667,6 +1831,17 @@ public partial class RadialMenuWindow : Window
     {
         var diameter = CenterCircleRadius * 2.0;
 
+        _centerScale = new ScaleTransform(1.0, 1.0, Center, Center);
+        _centerContainer = new Canvas
+        {
+            Width = CanvasSize,
+            Height = CanvasSize,
+            Background = System.Windows.Media.Brushes.Transparent,
+            RenderTransform = _centerScale,
+            IsHitTestVisible = false
+        };
+        System.Windows.Controls.Panel.SetZIndex(_centerContainer, 5);
+
         var centerCircle = new Ellipse
         {
             Width = diameter,
@@ -1676,10 +1851,9 @@ public partial class RadialMenuWindow : Window
             StrokeThickness = 2.0,
             IsHitTestVisible = false
         };
-        System.Windows.Controls.Panel.SetZIndex(centerCircle, 5);
         Canvas.SetLeft(centerCircle, Center - CenterCircleRadius);
         Canvas.SetTop(centerCircle, Center - CenterCircleRadius);
-        MenuCanvas.Children.Add(centerCircle);
+        _centerContainer.Children.Add(centerCircle);
 
         // True horizontal & vertical centering inside the center circle, even when text wraps.
         var centerGrid = new Grid
@@ -1688,7 +1862,6 @@ public partial class RadialMenuWindow : Window
             Height = diameter,
             IsHitTestVisible = false
         };
-        System.Windows.Controls.Panel.SetZIndex(centerGrid, 6);
         Canvas.SetLeft(centerGrid, Center - CenterCircleRadius);
         Canvas.SetTop(centerGrid, Center - CenterCircleRadius);
 
@@ -1730,7 +1903,8 @@ public partial class RadialMenuWindow : Window
         stack.Children.Add(_centerTitleBlock);
         stack.Children.Add(_centerSubtitleBlock);
         centerGrid.Children.Add(stack);
-        MenuCanvas.Children.Add(centerGrid);
+        _centerContainer.Children.Add(centerGrid);
+        MenuCanvas.Children.Add(_centerContainer);
     }
 
     private static StackPanel CreateCenteredStack(params UIElement[] children)
