@@ -38,6 +38,19 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
 
         var isRestart = e.Args.Any(a => string.Equals(a, RestartArg, StringComparison.OrdinalIgnoreCase));
+        var showConfigOnStart = e.Args.Any(a => string.Equals(a, "--config", StringComparison.OrdinalIgnoreCase));
+
+        DispatcherUnhandledException += (_, exArgs) =>
+        {
+            LogCrash(exArgs.Exception);
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, exArgs) =>
+        {
+            if (exArgs.ExceptionObject is Exception ex)
+            {
+                LogCrash(ex);
+            }
+        };
         _singleInstanceMutex = new Mutex(false, SingleInstanceMutexName);
 
         try
@@ -69,12 +82,30 @@ public partial class App : System.Windows.Application
         _knobHook.EscapePressed += OnEscapePressed;
         _knobHook.Install();
 
-        // Open the companion configuration window automatically once on first launch.
-        if (!_settingsService.Current.HasShownConfigWindow)
+        // Open the companion configuration window automatically once on first launch (or with --config).
+        if (showConfigOnStart || !_settingsService.Current.HasShownConfigWindow)
         {
             _settingsService.Current.HasShownConfigWindow = true;
             _settingsService.Save();
             ShowConfigWindow();
+        }
+    }
+
+    private static void LogCrash(Exception ex)
+    {
+        try
+        {
+            var dir = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "SoundScrollHub");
+            System.IO.Directory.CreateDirectory(dir);
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(dir, "crash.log"),
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}]\n{ex}\n\n");
+        }
+        catch
+        {
+            // Ignore logging errors.
         }
     }
 
