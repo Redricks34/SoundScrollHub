@@ -150,6 +150,25 @@ internal static class Win32Helper
     }
 
     /// <summary>
+    /// Dynamically enables or disables WS_EX_TRANSPARENT so the wheel is normally click-through,
+    /// but unlocks mouse drag-and-drop while editing petal layouts.
+    /// </summary>
+    public static void SetOverlayClickThrough(Window window, bool clickThrough)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var exStyle = GetWindowLong(hwnd, GwlExStyle);
+        var updated = clickThrough
+            ? (exStyle | WsExTransparent)
+            : (exStyle & ~WsExTransparent);
+        SetWindowLong(hwnd, GwlExStyle, updated);
+    }
+
+    /// <summary>
     /// Re-asserts HWND_TOPMOST without activating the window so the overlay rises above
     /// the taskbar and other topmost windows (e.g. PiP players) every time it opens.
     /// </summary>

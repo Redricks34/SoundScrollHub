@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
@@ -27,7 +28,15 @@ public partial class RadialMenuWindow : Window
         ThemeSettings,
         AnimationSettings,
         TriggerModeSettings,
-        UpdateSettings
+        UpdateSettings,
+        LayoutMenuPicker,
+        LayoutEditor
+    }
+
+    private enum EditableMenuTarget
+    {
+        MainMenu,
+        SettingsMenu
     }
 
     private enum PageScrollDirection
@@ -52,8 +61,6 @@ public partial class RadialMenuWindow : Window
     }
 
     private const int PetalCount = 8; // Standard 8-petal radial layout
-    private const int ExitDoorPetalIndex = 4;   // Cell 5 (1-based) in MainMenu
-    private const int SettingsPetalIndex = 7;   // Cell 8 (1-based) in MainMenu
     private const int PageScrollPetalIndex = 4; // Cell 5 (1-based) when paging is active (>7 items)
     private const int BackPetalIndex = 5;       // Cell 6 (1-based) in submenus
 
@@ -64,16 +71,18 @@ public partial class RadialMenuWindow : Window
     private static readonly int[] MultiPageSlotIndices = { 0, 1, 2, 3, 6, 7 };
 
     private sealed record SettingsEntry(string Id, string IconName, string Title);
-    private static readonly SettingsEntry[] SettingsEntries =
-    {
-        new("position", "pin", "Позиция"),
-        new("autostart", "power", "Автозапуск"),
-        new("step", "step", "Шаг звука"),
-        new("themes", "theme", "Темы"),
-        new("animations", "animation", "Анимации"),
-        new("trigger", "trigger", "Открытие"),
-        new("update", "update", "Обновление")
-    };
+    private static readonly Dictionary<string, SettingsEntry> SettingsCatalog =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["position"] = new("position", "pin", "Позиция"),
+            ["autostart"] = new("autostart", "power", "Автозапуск"),
+            ["step"] = new("step", "step", "Шаг звука"),
+            ["themes"] = new("themes", "theme", "Темы"),
+            ["animations"] = new("animations", "animation", "Анимации"),
+            ["trigger"] = new("trigger", "trigger", "Открытие"),
+            ["update"] = new("update", "update", "Обновление"),
+            ["layout"] = new("layout", "layout", "Раскладка")
+        };
 
     private const double CanvasSize = 280.0;
     private const double Center = CanvasSize / 2.0;
@@ -132,6 +141,17 @@ public partial class RadialMenuWindow : Window
     private int _themePage;
     private int _settingsPage;
 
+    // In-wheel Layout Editor state (mouse unlocked while editing)
+    private EditableMenuTarget _editorTarget = EditableMenuTarget.MainMenu;
+    private List<string> _editorDraftSlots = new();
+    private int _editorPage;
+    private int _editorPickedGlobalIndex = -1;
+    private bool _editorIsDragging;
+    private System.Windows.Point _editorDragStart;
+    private int _editorDragHoverPetal = -1;
+    private Path? _editorDropHighlightPath;
+    private FrameworkElement? _editorDragGhost;
+
     public ThemeManager Theme => _theme;
     public OpenTriggerMode CurrentOpenTriggerMode => _settingsService.Current.OpenTriggerMode;
     public bool IsAutoUpdateEnabled => _settingsService.Current.AutoUpdateEnabled;
@@ -163,6 +183,10 @@ public partial class RadialMenuWindow : Window
 
         InitializeComponent();
         SourceInitialized += (_, _) => Win32Helper.ApplyOverlayWindowStyles(this);
+
+        MenuCanvas.MouseLeftButtonDown += MenuCanvas_EditorMouseDown;
+        MenuCanvas.MouseMove += MenuCanvas_EditorMouseMove;
+        MenuCanvas.MouseLeftButtonUp += MenuCanvas_EditorMouseUp;
 
         _backConfirmTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
         _backConfirmTimer.Tick += (_, _) =>
@@ -215,6 +239,7 @@ public partial class RadialMenuWindow : Window
         _transitionGeneration++;
         StopPinFollowTimer();
         DisarmBackConfirmation();
+        SetMouseInteractive(false);
 
         MenuCanvas.BeginAnimation(OpacityProperty, null);
         MenuCanvas.Opacity = 1.0;
@@ -230,6 +255,7 @@ public partial class RadialMenuWindow : Window
     {
         StopPinFollowTimer();
         DisarmBackConfirmation();
+        SetMouseInteractive(false);
         _isSwitchingMenu = false;
 
         if (!IsVisible || _isClosing)
@@ -542,6 +568,21 @@ public partial class RadialMenuWindow : Window
             return;
         }
 
+        if (_mode == MenuViewMode.LayoutEditor)
+        {
+            var totalPages = GetEditorPageCount();
+            if (totalPages > 1)
+            {
+                _editorPage = (_editorPage + delta) % totalPages;
+                if (_editorPage < 0)
+                {
+                    _editorPage += totalPages;
+                }
+                RenderCurrentView();
+            }
+            return;
+        }
+
         if (_mode == MenuViewMode.PinPositionPicker)
         {
             if (!_isPlacingPinned)
@@ -580,7 +621,7 @@ public partial class RadialMenuWindow : Window
         }
         else if (_mode == MenuViewMode.SettingsMenu)
         {
-            pageFlipped = TryHandleSmartPaging(SettingsEntries.Length, ref _settingsPage, prevIndex, nextIndex, delta);
+            pageFlipped = TryHandleSmartPaging(_settingsService.Current.SettingsSlots.Count, ref _settingsPage, prevIndex, nextIndex, delta);
         }
         else if (_mode == MenuViewMode.ThemeSettings)
         {
@@ -609,17 +650,25 @@ public partial class RadialMenuWindow : Window
         switch (_mode)
         {
             case MenuViewMode.MainMenu:
-                if (_selectedIndex == 0)
-                {
-                    EnterMixerAppsMode();
-                }
-                else if (_selectedIndex == SettingsPetalIndex)
-                {
-                    EnterSettingsMenu();
-                }
-                else if (_selectedIndex == ExitDoorPetalIndex || _selectedIndex < 0)
+                if (_selectedIndex < 0)
                 {
                     CloseMenu();
+                    break;
+                }
+
+                switch (GetMainMenuSlotAction(_selectedIndex))
+                {
+                    case "mixer":
+                        EnterMixerAppsMode();
+                        break;
+
+                    case "settings":
+                        EnterSettingsMenu();
+                        break;
+
+                    case "exit":
+                        CloseMenu();
+                        break;
                 }
                 break;
 
@@ -650,7 +699,7 @@ public partial class RadialMenuWindow : Window
             case MenuViewMode.VolumeStepAdjust:
                 _settingsService.Current.VolumeStepPercent = Math.Clamp(_pendingVolumeStep, 1, 100);
                 _settingsService.Save();
-                EnterSettingsMenu(selectedItemIndex: 2);
+                EnterSettingsMenu("step");
                 break;
 
             case MenuViewMode.ThemeSettings:
@@ -667,6 +716,14 @@ public partial class RadialMenuWindow : Window
 
             case MenuViewMode.UpdateSettings:
                 HandleUpdateSettingsConfirm();
+                break;
+
+            case MenuViewMode.LayoutMenuPicker:
+                HandleLayoutMenuPickerConfirm();
+                break;
+
+            case MenuViewMode.LayoutEditor:
+                SaveAndExitLayoutEditor();
                 break;
         }
     }
@@ -689,38 +746,46 @@ public partial class RadialMenuWindow : Window
                 break;
 
             case MenuViewMode.PositionSettings:
-                EnterSettingsMenu(selectedItemIndex: 0);
+                EnterSettingsMenu("position");
                 break;
 
             case MenuViewMode.AutostartSettings:
-                EnterSettingsMenu(selectedItemIndex: 1);
+                EnterSettingsMenu("autostart");
                 break;
 
             case MenuViewMode.VolumeStepAdjust:
-                EnterSettingsMenu(selectedItemIndex: 2);
+                EnterSettingsMenu("step");
                 break;
 
             case MenuViewMode.ThemeSettings:
-                EnterSettingsMenu(selectedItemIndex: 3);
+                EnterSettingsMenu("themes");
                 break;
 
             case MenuViewMode.AnimationSettings:
-                EnterSettingsMenu(selectedItemIndex: 4);
+                EnterSettingsMenu("animations");
                 break;
 
             case MenuViewMode.TriggerModeSettings:
-                EnterSettingsMenu(selectedItemIndex: 5);
+                EnterSettingsMenu("trigger");
                 break;
 
             case MenuViewMode.UpdateSettings:
-                EnterSettingsMenu(selectedItemIndex: 6);
+                EnterSettingsMenu("update");
+                break;
+
+            case MenuViewMode.LayoutMenuPicker:
+                EnterSettingsMenu("layout");
+                break;
+
+            case MenuViewMode.LayoutEditor:
+                CancelLayoutEditor();
                 break;
 
             case MenuViewMode.SettingsMenu:
                 TransitionToView(() =>
                 {
                     _mode = MenuViewMode.MainMenu;
-                    _selectedIndex = SettingsPetalIndex;
+                    _selectedIndex = FindMainMenuSlotIndex("settings");
                 });
                 break;
 
@@ -818,7 +883,7 @@ public partial class RadialMenuWindow : Window
                 TransitionToView(() =>
                 {
                     _mode = MenuViewMode.MainMenu;
-                    _selectedIndex = 0;
+                    _selectedIndex = FindMainMenuSlotIndex("mixer");
                     _pageDirection = PageScrollDirection.None;
                 });
             }
@@ -965,15 +1030,59 @@ public partial class RadialMenuWindow : Window
         Top = targetTop;
     }
 
-    private void EnterSettingsMenu(int selectedItemIndex = 0)
+    private string GetMainMenuSlotAction(int index)
+    {
+        var slots = _settingsService.Current.MainMenuSlots;
+        if (slots == null || index < 0 || index >= slots.Length)
+        {
+            return string.Empty;
+        }
+        return slots[index] ?? string.Empty;
+    }
+
+    private int FindMainMenuSlotIndex(string actionId)
+    {
+        var slots = _settingsService.Current.MainMenuSlots;
+        if (slots == null)
+        {
+            return 0;
+        }
+
+        for (var i = 0; i < slots.Length; i++)
+        {
+            if (string.Equals(slots[i], actionId, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    private (int Page, int PetalIndex) FindSettingsLocation(string? settingId)
+    {
+        var slots = _settingsService.Current.SettingsSlots;
+        if (!string.IsNullOrEmpty(settingId))
+        {
+            var idx = slots.FindIndex(s => string.Equals(s, settingId, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                return GetItemLocation(slots.Count, idx);
+            }
+        }
+
+        var firstNonEmpty = slots.FindIndex(s => !string.IsNullOrEmpty(s));
+        return GetItemLocation(slots.Count, firstNonEmpty >= 0 ? firstNonEmpty : 0);
+    }
+
+    private void EnterSettingsMenu(string? focusSettingId = null)
     {
         StopPinFollowTimer();
+        SetMouseInteractive(false);
         TransitionToView(() =>
         {
             _mode = MenuViewMode.SettingsMenu;
             _pageDirection = PageScrollDirection.None;
-            var safeItem = Math.Clamp(selectedItemIndex, 0, SettingsEntries.Length - 1);
-            (_settingsPage, _selectedIndex) = GetItemLocation(SettingsEntries.Length, safeItem);
+            (_settingsPage, _selectedIndex) = FindSettingsLocation(focusSettingId);
         });
     }
 
@@ -984,18 +1093,19 @@ public partial class RadialMenuWindow : Window
             TransitionToView(() =>
             {
                 _mode = MenuViewMode.MainMenu;
-                _selectedIndex = SettingsPetalIndex;
+                _selectedIndex = FindMainMenuSlotIndex("settings");
             });
             return;
         }
 
-        var itemIdx = GetItemIndexForPetal(SettingsEntries.Length, _settingsPage, _selectedIndex);
-        if (itemIdx < 0)
+        var slots = _settingsService.Current.SettingsSlots;
+        var itemIdx = GetItemIndexForPetal(slots.Count, _settingsPage, _selectedIndex);
+        if (itemIdx < 0 || string.IsNullOrEmpty(slots[itemIdx]))
         {
             return;
         }
 
-        switch (SettingsEntries[itemIdx].Id)
+        switch (slots[itemIdx])
         {
             case "position":
                 TransitionToView(() =>
@@ -1054,14 +1164,342 @@ public partial class RadialMenuWindow : Window
                     _selectedIndex = 0;
                 });
                 break;
+
+            case "layout":
+                TransitionToView(() =>
+                {
+                    _mode = MenuViewMode.LayoutMenuPicker;
+                    _selectedIndex = 0;
+                });
+                break;
         }
+    }
+
+    private void HandleLayoutMenuPickerConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            EnterSettingsMenu("layout");
+            return;
+        }
+
+        if (_selectedIndex == 0)
+        {
+            EnterLayoutEditor(EditableMenuTarget.MainMenu);
+        }
+        else if (_selectedIndex == 1)
+        {
+            EnterLayoutEditor(EditableMenuTarget.SettingsMenu);
+        }
+    }
+
+    private void EnterLayoutEditor(EditableMenuTarget target)
+    {
+        TransitionToView(() =>
+        {
+            _editorTarget = target;
+            _editorDraftSlots = target == EditableMenuTarget.MainMenu
+                ? new List<string>(_settingsService.Current.MainMenuSlots)
+                : new List<string>(_settingsService.Current.SettingsSlots);
+            _editorPage = 0;
+            _editorPickedGlobalIndex = -1;
+            _editorIsDragging = false;
+            _editorDragHoverPetal = -1;
+            _selectedIndex = -1;
+            _mode = MenuViewMode.LayoutEditor;
+            SetMouseInteractive(true);
+        });
+    }
+
+    private void SaveAndExitLayoutEditor()
+    {
+        if (_editorTarget == EditableMenuTarget.MainMenu)
+        {
+            _settingsService.Current.MainMenuSlots = _editorDraftSlots.Take(8).ToArray();
+        }
+        else
+        {
+            _settingsService.Current.SettingsSlots = new List<string>(_editorDraftSlots);
+        }
+
+        _settingsService.Save();
+        ExitLayoutEditorToPicker();
+    }
+
+    private void CancelLayoutEditor()
+    {
+        ExitLayoutEditorToPicker();
+    }
+
+    private void ExitLayoutEditorToPicker()
+    {
+        SetMouseInteractive(false);
+        _editorPickedGlobalIndex = -1;
+        _editorIsDragging = false;
+        _editorDragHoverPetal = -1;
+
+        var focusIdx = _editorTarget == EditableMenuTarget.MainMenu ? 0 : 1;
+        TransitionToView(() =>
+        {
+            _mode = MenuViewMode.LayoutMenuPicker;
+            _selectedIndex = focusIdx;
+        });
+    }
+
+    private void SetMouseInteractive(bool enabled)
+    {
+        if (!enabled && MenuCanvas.IsMouseCaptured)
+        {
+            MenuCanvas.ReleaseMouseCapture();
+        }
+
+        MenuCanvas.Background = enabled
+            ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x01, 0x00, 0x00, 0x00))
+            : System.Windows.Media.Brushes.Transparent;
+        Win32Helper.SetOverlayClickThrough(this, clickThrough: !enabled);
+    }
+
+    private int GetEditorPageCount()
+    {
+        if (_editorTarget == EditableMenuTarget.MainMenu)
+        {
+            return 1;
+        }
+
+        return GetPageCount(_editorDraftSlots.Count);
+    }
+
+    private int MapEditorPetalToGlobalSlot(int petalIndex)
+    {
+        if (petalIndex < 0 || petalIndex >= PetalCount)
+        {
+            return -1;
+        }
+
+        if (_editorTarget == EditableMenuTarget.MainMenu)
+        {
+            return petalIndex;
+        }
+
+        if (petalIndex == BackPetalIndex || (NeedsPaging(_editorDraftSlots.Count) && petalIndex == PageScrollPetalIndex))
+        {
+            return -1;
+        }
+
+        return GetItemIndexForPetal(_editorDraftSlots.Count, _editorPage, petalIndex);
+    }
+
+    private int HitTestEditorPetal(System.Windows.Point pos)
+    {
+        var dx = pos.X - Center;
+        var dy = pos.Y - Center;
+        var dist = Math.Sqrt((dx * dx) + (dy * dy));
+        var cfg = _theme.Config;
+        if (dist < cfg.CenterCircleRadius * 0.75 || dist > cfg.PetalOuterRadius + 24.0)
+        {
+            return -1;
+        }
+
+        var angle = Math.Atan2(dy, dx) * 180.0 / Math.PI;
+        var shifted = ((angle + 90.0 + 22.5) % 360.0 + 360.0) % 360.0;
+        return (int)(shifted / 45.0) % 8;
+    }
+
+    private void MenuCanvas_EditorMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_mode != MenuViewMode.LayoutEditor || _isClosing || _isSwitchingMenu)
+        {
+            return;
+        }
+
+        var pos = e.GetPosition(MenuCanvas);
+        var petal = HitTestEditorPetal(pos);
+        var globalIdx = MapEditorPetalToGlobalSlot(petal);
+        if (globalIdx < 0)
+        {
+            return;
+        }
+
+        // If an item was already picked up by click (e.g. from another page), drop/swap it here!
+        if (_editorPickedGlobalIndex >= 0 && !_editorIsDragging)
+        {
+            if (_editorPickedGlobalIndex != globalIdx)
+            {
+                SwapEditorSlots(_editorPickedGlobalIndex, globalIdx);
+            }
+            _editorPickedGlobalIndex = -1;
+            RenderCurrentView();
+            return;
+        }
+
+        // Only start dragging / picking up if the clicked slot actually has an item.
+        if (string.IsNullOrEmpty(_editorDraftSlots[globalIdx]))
+        {
+            return;
+        }
+
+        _editorPickedGlobalIndex = globalIdx;
+        _editorDragStart = pos;
+        _editorIsDragging = false;
+        _editorDragHoverPetal = petal;
+        MenuCanvas.CaptureMouse();
+        RenderCurrentView();
+    }
+
+    private void MenuCanvas_EditorMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_mode != MenuViewMode.LayoutEditor || _editorPickedGlobalIndex < 0 || e.LeftButton != MouseButtonState.Pressed)
+        {
+            return;
+        }
+
+        var pos = e.GetPosition(MenuCanvas);
+        if (!_editorIsDragging &&
+            (Math.Abs(pos.X - _editorDragStart.X) > 4 || Math.Abs(pos.Y - _editorDragStart.Y) > 4))
+        {
+            _editorIsDragging = true;
+            CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], pos);
+        }
+
+        if (_editorIsDragging)
+        {
+            UpdateEditorDragGhost(pos);
+            var hovered = HitTestEditorPetal(pos);
+            var validTarget = MapEditorPetalToGlobalSlot(hovered) >= 0 ? hovered : -1;
+            if (validTarget != _editorDragHoverPetal)
+            {
+                _editorDragHoverPetal = validTarget;
+                UpdateEditorDropHighlight();
+            }
+        }
+    }
+
+    private void MenuCanvas_EditorMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_mode != MenuViewMode.LayoutEditor)
+        {
+            return;
+        }
+
+        if (MenuCanvas.IsMouseCaptured)
+        {
+            MenuCanvas.ReleaseMouseCapture();
+        }
+
+        if (_editorIsDragging && _editorPickedGlobalIndex >= 0)
+        {
+            var pos = e.GetPosition(MenuCanvas);
+            var targetPetal = HitTestEditorPetal(pos);
+            var targetGlobal = MapEditorPetalToGlobalSlot(targetPetal);
+            if (targetGlobal >= 0 && targetGlobal != _editorPickedGlobalIndex)
+            {
+                SwapEditorSlots(_editorPickedGlobalIndex, targetGlobal);
+            }
+
+            _editorIsDragging = false;
+            _editorPickedGlobalIndex = -1;
+            _editorDragHoverPetal = -1;
+            RemoveEditorDragGhost();
+            RenderCurrentView();
+        }
+    }
+
+    private void SwapEditorSlots(int idxA, int idxB)
+    {
+        if (idxA < 0 || idxA >= _editorDraftSlots.Count || idxB < 0 || idxB >= _editorDraftSlots.Count)
+        {
+            return;
+        }
+
+        (_editorDraftSlots[idxA], _editorDraftSlots[idxB]) = (_editorDraftSlots[idxB], _editorDraftSlots[idxA]);
+    }
+
+    private void CreateEditorDragGhost(string itemId, System.Windows.Point pos)
+    {
+        RemoveEditorDragGhost();
+        var iconName = ResolveEditorItemIconName(itemId);
+        var ghost = new Border
+        {
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(17),
+            Background = _theme.ActiveSurfaceBrush,
+            BorderBrush = _theme.ActiveBorderBrush,
+            BorderThickness = new Thickness(2),
+            IsHitTestVisible = false,
+            Child = _icons.GetIcon(iconName, _theme.ActiveTextBrush, 18.0)
+        };
+        System.Windows.Controls.Panel.SetZIndex(ghost, 20);
+        Canvas.SetLeft(ghost, pos.X - 17);
+        Canvas.SetTop(ghost, pos.Y - 17);
+        MenuCanvas.Children.Add(ghost);
+        _editorDragGhost = ghost;
+    }
+
+    private void UpdateEditorDragGhost(System.Windows.Point pos)
+    {
+        if (_editorDragGhost == null)
+        {
+            return;
+        }
+
+        Canvas.SetLeft(_editorDragGhost, pos.X - 17);
+        Canvas.SetTop(_editorDragGhost, pos.Y - 17);
+    }
+
+    private void RemoveEditorDragGhost()
+    {
+        if (_editorDragGhost != null)
+        {
+            MenuCanvas.Children.Remove(_editorDragGhost);
+            _editorDragGhost = null;
+        }
+    }
+
+    private void UpdateEditorDropHighlight()
+    {
+        if (_editorDropHighlightPath == null)
+        {
+            return;
+        }
+
+        if (_editorDragHoverPetal < 0)
+        {
+            _editorDropHighlightPath.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var cfg = _theme.Config;
+        var sectorAngle = 360.0 / PetalCount;
+        var sweepAngle = sectorAngle - cfg.PetalGapDegrees;
+        var midAngle = -90.0 + (_editorDragHoverPetal * sectorAngle);
+        var startAngle = midAngle - (sweepAngle / 2.0);
+        var endAngle = midAngle + (sweepAngle / 2.0);
+
+        _editorDropHighlightPath.Data = RadialGeometry.CreateAnnularSector(
+            Center,
+            cfg.PetalInnerRadius,
+            cfg.PetalOuterRadius,
+            startAngle,
+            endAngle);
+        _editorDropHighlightPath.Visibility = Visibility.Visible;
+    }
+
+    private static string ResolveEditorItemIconName(string itemId)
+    {
+        if (SettingsCatalog.TryGetValue(itemId, out var entry))
+        {
+            return entry.IconName;
+        }
+
+        return itemId;
     }
 
     private void HandleUpdateSettingsConfirm()
     {
         if (_selectedIndex == BackPetalIndex)
         {
-            EnterSettingsMenu(selectedItemIndex: 6);
+            EnterSettingsMenu("update");
             return;
         }
 
@@ -1090,7 +1528,7 @@ public partial class RadialMenuWindow : Window
     {
         if (_selectedIndex == BackPetalIndex)
         {
-            EnterSettingsMenu(selectedItemIndex: 5);
+            EnterSettingsMenu("trigger");
             return;
         }
 
@@ -1114,7 +1552,7 @@ public partial class RadialMenuWindow : Window
     {
         if (_selectedIndex == BackPetalIndex)
         {
-            EnterSettingsMenu(selectedItemIndex: 4);
+            EnterSettingsMenu("animations");
             return;
         }
 
@@ -1158,7 +1596,7 @@ public partial class RadialMenuWindow : Window
     {
         if (_selectedIndex == BackPetalIndex)
         {
-            EnterSettingsMenu(selectedItemIndex: 3);
+            EnterSettingsMenu("themes");
             return;
         }
 
@@ -1184,7 +1622,7 @@ public partial class RadialMenuWindow : Window
     {
         if (_selectedIndex == BackPetalIndex)
         {
-            EnterSettingsMenu(selectedItemIndex: 1);
+            EnterSettingsMenu("autostart");
             return;
         }
 
@@ -1254,11 +1692,11 @@ public partial class RadialMenuWindow : Window
             _settingsService.Current.PositionMode = MenuPositionMode.FollowCursor;
             _settingsService.Save();
             MoveWindowToCursor();
-            EnterSettingsMenu(selectedItemIndex: 0);
+            EnterSettingsMenu("position");
         }
         else if (_selectedIndex == BackPetalIndex)
         {
-            EnterSettingsMenu(selectedItemIndex: 0);
+            EnterSettingsMenu("position");
         }
     }
 
@@ -1319,7 +1757,7 @@ public partial class RadialMenuWindow : Window
             _settingsService.Current.PinnedCenterX = _pendingPinCenterX;
             _settingsService.Current.PinnedCenterY = _pendingPinCenterY;
             _settingsService.Save();
-            EnterSettingsMenu(selectedItemIndex: 0);
+            EnterSettingsMenu("position");
         }
         else
         {
@@ -1353,6 +1791,8 @@ public partial class RadialMenuWindow : Window
         _centerScale = null;
         _centerTitleBlock = null;
         _centerSubtitleBlock = null;
+        _editorDropHighlightPath = null;
+        _editorDragGhost = null;
 
         switch (_mode)
         {
@@ -1419,6 +1859,16 @@ public partial class RadialMenuWindow : Window
             case MenuViewMode.UpdateSettings:
                 BuildUpdateSettings();
                 UpdatePetalSelectionVisuals(animate: animateSelection);
+                break;
+
+            case MenuViewMode.LayoutMenuPicker:
+                BuildLayoutMenuPicker();
+                UpdatePetalSelectionVisuals(animate: animateSelection);
+                break;
+
+            case MenuViewMode.LayoutEditor:
+                BuildLayoutEditor();
+                UpdatePetalSelectionVisuals(animate: false);
                 break;
         }
     }
@@ -1570,11 +2020,11 @@ public partial class RadialMenuWindow : Window
         switch (_mode)
         {
             case MenuViewMode.MainMenu:
-                return _selectedIndex switch
+                return GetMainMenuSlotAction(_selectedIndex) switch
                 {
-                    0 => ("Микшер", null),
-                    ExitDoorPetalIndex => ("Закрыть", null),
-                    SettingsPetalIndex => ("Настройки", null),
+                    "mixer" => ("Микшер", null),
+                    "exit" => ("Закрыть", null),
+                    "settings" => ("Настройки", null),
                     _ => (string.Empty, null)
                 };
 
@@ -1611,22 +2061,22 @@ public partial class RadialMenuWindow : Window
 
             case MenuViewMode.SettingsMenu:
             {
-                var totalPages = GetPageCount(SettingsEntries.Length);
+                var slots = _settingsService.Current.SettingsSlots;
+                var totalPages = GetPageCount(slots.Count);
                 if (_selectedIndex == BackPetalIndex)
                 {
                     return ("Назад", null);
                 }
 
-                if (NeedsPaging(SettingsEntries.Length) && _selectedIndex == PageScrollPetalIndex)
+                if (NeedsPaging(slots.Count) && _selectedIndex == PageScrollPetalIndex)
                 {
                     var dirLabel = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
                     return (dirLabel, $"{_settingsPage + 1}/{totalPages}");
                 }
 
-                var itemIdx = GetItemIndexForPetal(SettingsEntries.Length, _settingsPage, _selectedIndex);
-                if (itemIdx >= 0)
+                var itemIdx = GetItemIndexForPetal(slots.Count, _settingsPage, _selectedIndex);
+                if (itemIdx >= 0 && SettingsCatalog.TryGetValue(slots[itemIdx], out var entry))
                 {
-                    var entry = SettingsEntries[itemIdx];
                     var sub = entry.Id switch
                     {
                         "position" => _settingsService.Current.PositionMode == MenuPositionMode.Pinned ? "Закреп." : "Курсор",
@@ -1657,12 +2107,13 @@ public partial class RadialMenuWindow : Window
                             UpdateStatus.Checking => "...",
                             _ => _updateService.CurrentVersionTag
                         },
+                        "layout" => "мышкой",
                         _ => null
                     };
                     return (entry.Title, sub);
                 }
 
-                return ("Настройки", null);
+                return ("Настройки", totalPages > 1 ? $"{_settingsPage + 1}/{totalPages}" : null);
             }
 
             case MenuViewMode.ThemeSettings:
@@ -1739,6 +2190,27 @@ public partial class RadialMenuWindow : Window
                     UpdateStatus.Error => ("Ошибка", "повторить"),
                     _ => ("Проверить", _updateService.CurrentVersionTag)
                 };
+            }
+
+            case MenuViewMode.LayoutMenuPicker:
+                return _selectedIndex switch
+                {
+                    0 => ("Главная", "8 слотов"),
+                    1 => ("Настройки", "по стр."),
+                    BackPetalIndex => ("Назад", null),
+                    _ => ("Раскладка", null)
+                };
+
+            case MenuViewMode.LayoutEditor:
+            {
+                var totalPages = GetEditorPageCount();
+                if (_editorPickedGlobalIndex >= 0)
+                {
+                    return ("Выбери", "куда →");
+                }
+
+                var title = _editorTarget == EditableMenuTarget.MainMenu ? "Главная" : $"Стр. {_editorPage + 1}/{totalPages}";
+                return (title, "клик = ОК");
             }
 
             case MenuViewMode.PositionSettings:
@@ -1891,17 +2363,20 @@ public partial class RadialMenuWindow : Window
         for (var i = 0; i < PetalCount; i++)
         {
             var index = i;
-            AttachPetalSlotContent(index, isEmpty: false, (container, center, registerStyle) =>
+            var action = GetMainMenuSlotAction(index);
+            var isEmpty = string.IsNullOrEmpty(action);
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
             {
-                if (index == 0)
+                if (action == "mixer")
                 {
                     AttachIconSlot(container, center, "mixer", 24.0, registerStyle);
                 }
-                else if (index == ExitDoorPetalIndex)
+                else if (action == "exit")
                 {
                     AttachIconSlot(container, center, "exit", 22.0, registerStyle);
                 }
-                else if (index == SettingsPetalIndex)
+                else if (action == "settings")
                 {
                     AttachIconSlot(container, center, "settings", 22.0, registerStyle);
                 }
@@ -1914,7 +2389,7 @@ public partial class RadialMenuWindow : Window
                     }
                     else
                     {
-                        var label = CreateCenteredText((index + 1).ToString(), _theme.TextBrush, 14, FontWeights.SemiBold, 28);
+                        var label = CreateCenteredText((index + 1).ToString(), _theme.MutedTextBrush, 13, FontWeights.SemiBold, 28);
                         PlaceCenteredIn(container, label, center, 28, 20);
                         registerStyle((isSelected, fg) =>
                         {
@@ -2083,8 +2558,9 @@ public partial class RadialMenuWindow : Window
 
     private void BuildSettingsMenu()
     {
-        var hasPaging = NeedsPaging(SettingsEntries.Length);
-        var totalPages = GetPageCount(SettingsEntries.Length);
+        var slots = _settingsService.Current.SettingsSlots;
+        var hasPaging = NeedsPaging(slots.Count);
+        var totalPages = GetPageCount(slots.Count);
 
         for (var i = 0; i < PetalCount; i++)
         {
@@ -2092,9 +2568,13 @@ public partial class RadialMenuWindow : Window
             var isPagePetal = hasPaging && index == PageScrollPetalIndex;
             var isBackPetal = index == BackPetalIndex;
             var itemIdx = (!isPagePetal && !isBackPetal)
-                ? GetItemIndexForPetal(SettingsEntries.Length, _settingsPage, index)
+                ? GetItemIndexForPetal(slots.Count, _settingsPage, index)
                 : -1;
-            var entry = itemIdx >= 0 ? SettingsEntries[itemIdx] : null;
+            SettingsEntry? entry = null;
+            if (itemIdx >= 0 && SettingsCatalog.TryGetValue(slots[itemIdx], out var found))
+            {
+                entry = found;
+            }
             var isEmpty = !isPagePetal && !isBackPetal && entry == null;
 
             AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
@@ -2290,6 +2770,102 @@ public partial class RadialMenuWindow : Window
                 }
             });
         }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildLayoutMenuPicker()
+    {
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var iconName = index switch
+            {
+                0 => "home",
+                1 => "settings",
+                BackPetalIndex => "back",
+                _ => null
+            };
+            var isEmpty = iconName == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (iconName != null)
+                {
+                    AttachIconSlot(container, center, iconName, 22.0, registerStyle);
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildLayoutEditor()
+    {
+        var isSettings = _editorTarget == EditableMenuTarget.SettingsMenu;
+        var hasPaging = isSettings && NeedsPaging(_editorDraftSlots.Count);
+        var totalPages = GetEditorPageCount();
+
+        // Highlight currently picked-up petal if it lives on the visible page.
+        _selectedIndex = -1;
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isLockedPagePetal = hasPaging && index == PageScrollPetalIndex;
+            var isLockedBackPetal = isSettings && index == BackPetalIndex;
+            var globalIdx = MapEditorPetalToGlobalSlot(index);
+            var itemId = globalIdx >= 0 ? _editorDraftSlots[globalIdx] : string.Empty;
+
+            if (globalIdx >= 0 && globalIdx == _editorPickedGlobalIndex)
+            {
+                _selectedIndex = index;
+            }
+
+            var isEmpty = !isLockedPagePetal && !isLockedBackPetal && string.IsNullOrEmpty(itemId);
+
+            AttachPetalSlotContent(index, isEmpty || isLockedBackPetal || isLockedPagePetal, (container, center, registerStyle) =>
+            {
+                if (isLockedPagePetal)
+                {
+                    var pageText = CreateCenteredText($"{_editorPage + 1}/{totalPages}", _theme.MutedTextBrush, 11, FontWeights.Bold, 36);
+                    PlaceCenteredIn(container, pageText, center, 36, 18);
+                }
+                else if (isLockedBackPetal)
+                {
+                    AttachIconSlot(container, center, "back", 18.0, registerStyle);
+                }
+                else if (!string.IsNullOrEmpty(itemId))
+                {
+                    var iconName = ResolveEditorItemIconName(itemId);
+                    AttachIconSlot(container, center, iconName, 22.0, registerStyle);
+                }
+                else
+                {
+                    var slotNum = CreateCenteredText((index + 1).ToString(), _theme.MutedTextBrush, 12, FontWeights.SemiBold, 24);
+                    PlaceCenteredIn(container, slotNum, center, 24, 18);
+                }
+            });
+        }
+
+        // Non-destructive green drop highlight overlay (ZIndex = 4)
+        var confirmColor = _theme.ConfirmBrush.Color;
+        _editorDropHighlightPath = new Path
+        {
+            Fill = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x88, confirmColor.R, confirmColor.G, confirmColor.B)),
+            Stroke = _theme.ConfirmBrush,
+            StrokeThickness = 2.5,
+            StrokeLineJoin = PenLineJoin.Round,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed
+        };
+        System.Windows.Controls.Panel.SetZIndex(_editorDropHighlightPath, 4);
+        MenuCanvas.Children.Add(_editorDropHighlightPath);
 
         BuildCenterCircle();
     }

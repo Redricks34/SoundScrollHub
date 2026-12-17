@@ -69,6 +69,8 @@ public sealed class IconProvider
             "hold" => CreateHoldIcon(vectorBrush, size),
             "update" => CreateUpdateIcon(vectorBrush, size),
             "autoupdate" => CreateAutoUpdateIcon(vectorBrush, size),
+            "layout" => CreateLayoutIcon(vectorBrush, size),
+            "home" => CreateHomeIcon(vectorBrush, size),
             "back" => CreateBackSymbol(vectorBrush, size),
             _ => CreateFallbackText(iconName, vectorBrush, size)
         };
@@ -624,6 +626,49 @@ public sealed class IconProvider
         canvas.Children.Add(new Path
         {
             Data = Geometry.Parse("M 18.5,14 A 7,7 0 0 1 6.5,16.8 M 6,19.8 L 6,16.4 L 9.4,16.4"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        });
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateLayoutIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // 4 clean rounded grid tiles representing customizable slot layout
+        var positions = new (double x, double y)[] { (4, 4), (13.5, 4), (4, 13.5), (13.5, 13.5) };
+        foreach (var (x, y) in positions)
+        {
+            var tile = new System.Windows.Shapes.Rectangle
+            {
+                Width = 6.5,
+                Height = 6.5,
+                RadiusX = 1.6,
+                RadiusY = 1.6,
+                Fill = System.Windows.Media.Brushes.Transparent,
+                Stroke = brush,
+                StrokeThickness = 2.0
+            };
+            Canvas.SetLeft(tile, x);
+            Canvas.SetTop(tile, y);
+            canvas.Children.Add(tile);
+        }
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateHomeIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 4,11 L 12,4 L 20,11 M 6.5,9.5 L 6.5,19.5 L 17.5,19.5 L 17.5,9.5"),
             Stroke = brush,
             StrokeThickness = 2.0,
             StrokeStartLineCap = PenLineCap.Round,
