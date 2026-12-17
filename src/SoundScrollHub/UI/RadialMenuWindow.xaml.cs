@@ -1231,15 +1231,34 @@ public partial class RadialMenuWindow : Window
 
             var isSelected = i == _selectedIndex;
             var (fill, stroke, fg, thickness) = ResolvePetalPalette(i, isSelected, slot.IsEmpty);
+            var isArmedBack = _mode == MenuViewMode.MixerApps && i == BackPetalIndex && _backArmed;
+            var isPinConfirmHighlight = _mode == MenuViewMode.PinPositionPicker && !_isPlacingPinned && isSelected && (i == 0 || i == 1);
 
             var customPetal = _theme.GetCustomPetalImage(i, isSelected, out var shouldRotate);
             if (customPetal != null)
             {
-                slot.SectorPath.Visibility = Visibility.Collapsed;
                 slot.CustomPetalImage.Source = customPetal;
                 slot.CustomPetalImage.Opacity = slot.IsEmpty && !isSelected ? 0.45 : 1.0;
                 slot.CustomPetalImage.Visibility = Visibility.Visible;
                 slot.CustomPetalRotate.Angle = shouldRotate ? (slot.MidAngleDegrees + 90.0) : 0.0;
+
+                if (isArmedBack || isPinConfirmHighlight)
+                {
+                    // Show a crisp translucent semantic color tint (red/green) over the custom petal
+                    // so double-press back warning and confirm/cancel cues are unmistakable in any theme.
+                    var tintColor = fill.Color;
+                    var overlayBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xA6, tintColor.R, tintColor.G, tintColor.B));
+                    overlayBrush.Freeze();
+
+                    slot.SectorPath.Fill = overlayBrush;
+                    slot.SectorPath.Stroke = fill;
+                    slot.SectorPath.StrokeThickness = 2.5;
+                    slot.SectorPath.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    slot.SectorPath.Visibility = Visibility.Collapsed;
+                }
             }
             else
             {
@@ -1496,6 +1515,21 @@ public partial class RadialMenuWindow : Window
             IsHitTestVisible = false
         };
 
+        // Optional custom drawn petal artwork layer (placed beneath SectorPath so semantic
+        // red/green state overlays stay visible on top of custom petal art when needed).
+        var customRotate = new RotateTransform(0.0, Center, Center);
+        var customImage = new System.Windows.Controls.Image
+        {
+            Width = CanvasSize,
+            Height = CanvasSize,
+            Stretch = Stretch.Uniform,
+            RenderTransform = customRotate,
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false
+        };
+        RenderOptions.SetBitmapScalingMode(customImage, BitmapScalingMode.HighQuality);
+        container.Children.Add(customImage);
+
         var sectorPath = new Path
         {
             Data = RadialGeometry.CreateAnnularSector(
@@ -1511,20 +1545,6 @@ public partial class RadialMenuWindow : Window
             IsHitTestVisible = false
         };
         container.Children.Add(sectorPath);
-
-        // Optional custom drawn petal artwork layer (rotated around wheel center if shared petal.png)
-        var customRotate = new RotateTransform(0.0, Center, Center);
-        var customImage = new System.Windows.Controls.Image
-        {
-            Width = CanvasSize,
-            Height = CanvasSize,
-            Stretch = Stretch.Uniform,
-            RenderTransform = customRotate,
-            Visibility = Visibility.Collapsed,
-            IsHitTestVisible = false
-        };
-        RenderOptions.SetBitmapScalingMode(customImage, BitmapScalingMode.HighQuality);
-        container.Children.Add(customImage);
 
         MenuCanvas.Children.Add(container);
 
