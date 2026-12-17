@@ -186,6 +186,7 @@ public partial class RadialMenuWindow : Window
         MenuCanvas.Opacity = 1.0;
 
         RenderCurrentView();
+        PrepareOpenInitialState();
         Show();
         Win32Helper.BringToTopMostNoActivate(this);
         PlayOpenAnimation();
@@ -245,7 +246,6 @@ public partial class RadialMenuWindow : Window
         _isSwitchingMenu = true;
         var tuckDuration = new Duration(TimeSpan.FromMilliseconds(75));
         var fadeDuration = new Duration(TimeSpan.FromMilliseconds(65));
-        DoubleAnimation? completionDriver = null;
 
         for (var i = 0; i < PetalCount; i++)
         {
@@ -258,13 +258,9 @@ public partial class RadialMenuWindow : Window
             var toX = -slot.UnitX * PetalTuckDistance;
             var toY = -slot.UnitY * PetalTuckDistance;
 
-            var xAnim = new DoubleAnimation(toX, tuckDuration) { EasingFunction = PetalTuckEase };
-            if (completionDriver == null)
-            {
-                completionDriver = xAnim;
-            }
-
-            slot.Transform.BeginAnimation(TranslateTransform.XProperty, xAnim);
+            slot.Transform.BeginAnimation(
+                TranslateTransform.XProperty,
+                new DoubleAnimation(toX, tuckDuration) { EasingFunction = PetalTuckEase });
             slot.Transform.BeginAnimation(
                 TranslateTransform.YProperty,
                 new DoubleAnimation(toY, tuckDuration) { EasingFunction = PetalTuckEase });
@@ -273,20 +269,11 @@ public partial class RadialMenuWindow : Window
                 new DoubleAnimation(0.0, fadeDuration) { EasingFunction = PetalTuckEase });
         }
 
-        if (completionDriver == null)
+        // Single-shot timer fires reliably after the 75ms tuck finishes (immune to WPF clock freezing).
+        var swapTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+        swapTimer.Tick += (_, _) =>
         {
-            _isSwitchingMenu = false;
-            applyNextState();
-            RenderCurrentView();
-            if (fanOutNewPetals)
-            {
-                PlayPetalsFanOutOnly();
-            }
-            return;
-        }
-
-        completionDriver.Completed += (_, _) =>
-        {
+            swapTimer.Stop();
             if (gen != _transitionGeneration || _isClosing || !IsVisible)
             {
                 return;
@@ -300,6 +287,32 @@ public partial class RadialMenuWindow : Window
                 PlayPetalsFanOutOnly();
             }
         };
+        swapTimer.Start();
+    }
+
+    private void PrepareOpenInitialState()
+    {
+        if (!SystemParameters.ClientAreaAnimation || _centerContainer == null || _centerScale == null)
+        {
+            return;
+        }
+
+        _centerContainer.Opacity = 0.0;
+        _centerScale.ScaleX = 0.88;
+        _centerScale.ScaleY = 0.88;
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var slot = _petalSlots[i];
+            if (slot == null)
+            {
+                continue;
+            }
+
+            slot.Container.Opacity = 0.0;
+            slot.Transform.X = -slot.UnitX * PetalTuckDistance;
+            slot.Transform.Y = -slot.UnitY * PetalTuckDistance;
+        }
     }
 
     private void PlayPetalsFanOutOnly()
