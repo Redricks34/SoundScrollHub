@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
@@ -81,54 +82,77 @@ public sealed class UpdateService
 
         try
         {
-            using var response = await ApiHttp.GetAsync(LatestReleaseApiUrl).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
+            HttpResponseMessage? response = null;
+            Exception? lastEx = null;
+            for (var attempt = 1; attempt <= 2; attempt++)
             {
-                LogUpdateError($"CheckForUpdates HTTP {(int)response.StatusCode}");
-                SetState(UpdateStatus.Error, error: $"HTTP {(int)response.StatusCode}");
-                return null;
-            }
-
-            var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-
-            var tagName = root.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() : null;
-            if (string.IsNullOrWhiteSpace(tagName) || !TryParseSemVer(tagName, out var remoteVersion))
-            {
-                SetState(UpdateStatus.Error, error: "Invalid tag");
-                return null;
-            }
-
-            string? zipUrl = null;
-            string? zipName = null;
-            if (root.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var asset in assetsProp.EnumerateArray())
+                try
                 {
-                    var name = asset.TryGetProperty("name", out var n) ? n.GetString() : null;
-                    var url = asset.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
-                    if (!string.IsNullOrWhiteSpace(name) &&
-                        !string.IsNullOrWhiteSpace(url) &&
-                        name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                    {
-                        zipName = name;
-                        zipUrl = url;
-                        break;
-                    }
+                    response = await ApiHttp.GetAsync(LatestReleaseApiUrl).ConfigureAwait(false);
+                    break;
+                }
+                catch (Exception ex) when (attempt < 2 && (ex is TaskCanceledException || ex is HttpRequestException))
+                {
+                    lastEx = ex;
+                    await Task.Delay(600).ConfigureAwait(false);
                 }
             }
 
-            if (remoteVersion > CurrentVersion && !string.IsNullOrWhiteSpace(zipUrl) && !string.IsNullOrWhiteSpace(zipName))
+            if (response == null)
             {
-                LatestRelease = new ReleaseInfo(tagName, remoteVersion, zipUrl, zipName);
-                SetState(UpdateStatus.UpdateAvailable);
-                return LatestRelease;
+                throw lastEx ?? new HttpRequestException("No response from GitHub API");
             }
 
-            LatestRelease = null;
-            SetState(UpdateStatus.UpToDate);
-            return null;
+            using (response)
+            {
+                if (!response.IsSuccessStatusCode)
+                {
+                    LogUpdateError($"CheckForUpdates HTTP {(int)response.StatusCode}");
+                    SetState(UpdateStatus.Error, error: $"HTTP {(int)response.StatusCode}");
+                    return null;
+                }
+
+                var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+
+                var tagName = root.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() : null;
+                if (string.IsNullOrWhiteSpace(tagName) || !TryParseSemVer(tagName, out var remoteVersion))
+                {
+                    SetState(UpdateStatus.Error, error: "Invalid tag");
+                    return null;
+                }
+
+                string? zipUrl = null;
+                string? zipName = null;
+                if (root.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var asset in assetsProp.EnumerateArray())
+                    {
+                        var name = asset.TryGetProperty("name", out var n) ? n.GetString() : null;
+                        var url = asset.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
+                        if (!string.IsNullOrWhiteSpace(name) &&
+                            !string.IsNullOrWhiteSpace(url) &&
+                            name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                        {
+                            zipName = name;
+                            zipUrl = url;
+                            break;
+                        }
+                    }
+                }
+
+                if (remoteVersion > CurrentVersion && !string.IsNullOrWhiteSpace(zipUrl) && !string.IsNullOrWhiteSpace(zipName))
+                {
+                    LatestRelease = new ReleaseInfo(tagName, remoteVersion, zipUrl, zipName);
+                    SetState(UpdateStatus.UpdateAvailable);
+                    return LatestRelease;
+                }
+
+                LatestRelease = null;
+                SetState(UpdateStatus.UpToDate);
+                return null;
+            }
         }
         catch (Exception ex)
         {
@@ -297,9 +321,17 @@ public sealed class UpdateService
 
     private static HttpClient CreateApiHttpClient()
     {
-        var client = new HttpClient
+        var handler = new SocketsHttpHandler
         {
-            Timeout = TimeSpan.FromSeconds(20)
+            ConnectTimeout = TimeSpan.FromSeconds(15),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(1),
+            UseProxy = true,
+            Proxy = WebRequest.GetSystemWebProxy()
+        };
+        var client = new HttpClient(handler)
+        {
+            Timeout = TimeSpan.FromSeconds(25),
+            DefaultRequestVersion = HttpVersion.Version11
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("SoundScrollHub-Updater/1.0");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
@@ -308,14 +340,19 @@ public sealed class UpdateService
 
     private static HttpClient CreateDownloadHttpClient()
     {
-        var handler = new HttpClientHandler
+        var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = true,
-            AutomaticDecompression = System.Net.DecompressionMethods.None
+            ConnectTimeout = TimeSpan.FromSeconds(15),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(1),
+            AutomaticDecompression = DecompressionMethods.None,
+            UseProxy = true,
+            Proxy = WebRequest.GetSystemWebProxy()
         };
         var client = new HttpClient(handler)
         {
-            Timeout = TimeSpan.FromMinutes(10)
+            Timeout = TimeSpan.FromMinutes(10),
+            DefaultRequestVersion = HttpVersion.Version11
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("SoundScrollHub-Updater/1.0");
         client.DefaultRequestHeaders.Accept.ParseAdd("*/*");
