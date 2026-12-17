@@ -19,6 +19,8 @@ public sealed class AppSettings
     public bool AutostartAsAdmin { get; set; }
     public int VolumeStepPercent { get; set; } = 1;
     public string ActiveTheme { get; set; } = "Default";
+    public bool OpenCloseAnimationEnabled { get; set; } = true;
+    public bool PetalHoverPopAnimationEnabled { get; set; } = true;
 }
 
 /// <summary>

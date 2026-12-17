@@ -23,7 +23,8 @@ public partial class RadialMenuWindow : Window
         PinPositionPicker,
         AutostartSettings,
         VolumeStepAdjust,
-        ThemeSettings
+        ThemeSettings,
+        AnimationSettings
     }
 
     private enum PageScrollDirection
@@ -50,9 +51,24 @@ public partial class RadialMenuWindow : Window
     private const int PetalCount = 8; // Standard 8-petal radial layout
     private const int ExitDoorPetalIndex = 4;   // Cell 5 (1-based) in MainMenu
     private const int SettingsPetalIndex = 7;   // Cell 8 (1-based) in MainMenu
-    private const int PageScrollPetalIndex = 4; // Cell 5 (1-based) in MixerApps
+    private const int PageScrollPetalIndex = 4; // Cell 5 (1-based) when paging is active (>7 items)
     private const int BackPetalIndex = 5;       // Cell 6 (1-based) in submenus
-    private static readonly int[] AppSlotPetalIndices = { 0, 1, 2, 3, 6, 7 }; // Cells 1,2,3,4,7,8
+
+    // Smart paging layouts:
+    // - <= 7 items (+ Back = <= 8 total): all 7 non-Back slots hold items (Cell 5 is a regular item).
+    // - > 7 items (+ Back = > 8 total): Cell 5 becomes Page Scroll, 6 items per page.
+    private static readonly int[] SinglePageSlotIndices = { 0, 1, 2, 3, 4, 6, 7 };
+    private static readonly int[] MultiPageSlotIndices = { 0, 1, 2, 3, 6, 7 };
+
+    private sealed record SettingsEntry(string Id, string IconName, string Title);
+    private static readonly SettingsEntry[] SettingsEntries =
+    {
+        new("position", "pin", "Позиция"),
+        new("autostart", "power", "Автозапуск"),
+        new("step", "step", "Шаг звука"),
+        new("themes", "theme", "Темы"),
+        new("animations", "animation", "Анимации")
+    };
 
     private const double CanvasSize = 280.0;
     private const double Center = CanvasSize / 2.0;
@@ -107,9 +123,16 @@ public partial class RadialMenuWindow : Window
     // Theme pack picker state
     private List<ThemePackInfo> _themePacks = new();
     private int _themePage;
+    private int _settingsPage;
 
     public ThemeManager Theme => _theme;
     public bool IsMenuOpen => IsVisible && !_isClosing;
+
+    private bool CanAnimateOpenClose =>
+        _settingsService.Current.OpenCloseAnimationEnabled && SystemParameters.ClientAreaAnimation;
+
+    private bool CanAnimatePetalPop =>
+        _settingsService.Current.PetalHoverPopAnimationEnabled && SystemParameters.ClientAreaAnimation;
 
     public RadialMenuWindow()
     {
@@ -191,7 +214,7 @@ public partial class RadialMenuWindow : Window
             return;
         }
 
-        if (!SystemParameters.ClientAreaAnimation)
+        if (!CanAnimateOpenClose)
         {
             Hide();
             return;
@@ -205,7 +228,7 @@ public partial class RadialMenuWindow : Window
     private void TransitionToView(Action applyNextState, bool fanOutNewPetals = true)
     {
         var hasCurrentPetals = _petalSlots.Any(s => s != null);
-        if (!SystemParameters.ClientAreaAnimation || !IsVisible)
+        if (!CanAnimateOpenClose || !IsVisible)
         {
             applyNextState();
             RenderCurrentView();
@@ -275,7 +298,7 @@ public partial class RadialMenuWindow : Window
 
     private void PrepareOpenInitialState()
     {
-        if (!SystemParameters.ClientAreaAnimation || _centerContainer == null || _centerScale == null)
+        if (!CanAnimateOpenClose || _centerContainer == null || _centerScale == null)
         {
             return;
         }
@@ -301,13 +324,15 @@ public partial class RadialMenuWindow : Window
 
     private void PlayPetalsFanOutOnly()
     {
-        if (!SystemParameters.ClientAreaAnimation)
+        if (!CanAnimateOpenClose)
         {
             return;
         }
 
         var tuckDist = _theme.Config.PetalTuckDistance;
-        var popDist = _theme.Config.SelectedPopOutDistance;
+        var popDist = _settingsService.Current.PetalHoverPopAnimationEnabled
+            ? _theme.Config.SelectedPopOutDistance
+            : 0.0;
         var staggerMs = Math.Max(0.0, _theme.Config.OpenStaggerMs - 2.0);
         var slideDuration = new Duration(TimeSpan.FromMilliseconds(85));
         var fadeDuration = new Duration(TimeSpan.FromMilliseconds(55));
@@ -345,13 +370,15 @@ public partial class RadialMenuWindow : Window
 
     private void PlayOpenAnimation()
     {
-        if (!SystemParameters.ClientAreaAnimation || _centerContainer == null || _centerScale == null)
+        if (!CanAnimateOpenClose || _centerContainer == null || _centerScale == null)
         {
             return;
         }
 
         var tuckDist = _theme.Config.PetalTuckDistance;
-        var popDist = _theme.Config.SelectedPopOutDistance;
+        var popDist = _settingsService.Current.PetalHoverPopAnimationEnabled
+            ? _theme.Config.SelectedPopOutDistance
+            : 0.0;
         var staggerMs = _theme.Config.OpenStaggerMs;
 
         var centerDuration = new Duration(TimeSpan.FromMilliseconds(85));
@@ -526,49 +553,15 @@ public partial class RadialMenuWindow : Window
         var pageFlipped = false;
         if (_mode == MenuViewMode.MixerApps)
         {
-            var totalPages = GetTotalPages();
-            if (nextIndex == PageScrollPetalIndex && totalPages > 1)
-            {
-                if (prevIndex == 3 || delta > 0)
-                {
-                    _pageDirection = PageScrollDirection.Forward;
-                    _currentPage = (_currentPage + 1) % totalPages;
-                    pageFlipped = true;
-                }
-                else if (prevIndex == 5 || delta < 0)
-                {
-                    _pageDirection = PageScrollDirection.Backward;
-                    _currentPage = (_currentPage - 1 + totalPages) % totalPages;
-                    pageFlipped = true;
-                }
-            }
-            else
-            {
-                _pageDirection = PageScrollDirection.None;
-            }
+            pageFlipped = TryHandleSmartPaging(_audioApps.Count, ref _currentPage, prevIndex, nextIndex, delta);
+        }
+        else if (_mode == MenuViewMode.SettingsMenu)
+        {
+            pageFlipped = TryHandleSmartPaging(SettingsEntries.Length, ref _settingsPage, prevIndex, nextIndex, delta);
         }
         else if (_mode == MenuViewMode.ThemeSettings)
         {
-            var totalPages = GetTotalThemePages();
-            if (nextIndex == PageScrollPetalIndex && totalPages > 1)
-            {
-                if (prevIndex == 3 || delta > 0)
-                {
-                    _pageDirection = PageScrollDirection.Forward;
-                    _themePage = (_themePage + 1) % totalPages;
-                    pageFlipped = true;
-                }
-                else if (prevIndex == 5 || delta < 0)
-                {
-                    _pageDirection = PageScrollDirection.Backward;
-                    _themePage = (_themePage - 1 + totalPages) % totalPages;
-                    pageFlipped = true;
-                }
-            }
-            else
-            {
-                _pageDirection = PageScrollDirection.None;
-            }
+            pageFlipped = TryHandleSmartPaging(_themePacks.Count, ref _themePage, prevIndex, nextIndex, delta);
         }
 
         _selectedIndex = nextIndex;
@@ -634,11 +627,15 @@ public partial class RadialMenuWindow : Window
             case MenuViewMode.VolumeStepAdjust:
                 _settingsService.Current.VolumeStepPercent = Math.Clamp(_pendingVolumeStep, 1, 100);
                 _settingsService.Save();
-                EnterSettingsMenu(selectedIndex: 2);
+                EnterSettingsMenu(selectedItemIndex: 2);
                 break;
 
             case MenuViewMode.ThemeSettings:
                 HandleThemeSettingsConfirm();
+                break;
+
+            case MenuViewMode.AnimationSettings:
+                HandleAnimationSettingsConfirm();
                 break;
         }
     }
@@ -661,19 +658,23 @@ public partial class RadialMenuWindow : Window
                 break;
 
             case MenuViewMode.PositionSettings:
-                EnterSettingsMenu(selectedIndex: 0);
+                EnterSettingsMenu(selectedItemIndex: 0);
                 break;
 
             case MenuViewMode.AutostartSettings:
-                EnterSettingsMenu(selectedIndex: 1);
+                EnterSettingsMenu(selectedItemIndex: 1);
                 break;
 
             case MenuViewMode.VolumeStepAdjust:
-                EnterSettingsMenu(selectedIndex: 2);
+                EnterSettingsMenu(selectedItemIndex: 2);
                 break;
 
             case MenuViewMode.ThemeSettings:
-                EnterSettingsMenu(selectedIndex: 3);
+                EnterSettingsMenu(selectedItemIndex: 3);
+                break;
+
+            case MenuViewMode.AnimationSettings:
+                EnterSettingsMenu(selectedItemIndex: 4);
                 break;
 
             case MenuViewMode.SettingsMenu:
@@ -740,7 +741,7 @@ public partial class RadialMenuWindow : Window
                     return;
                 }
 
-                var totalPages = GetTotalPages();
+                var totalPages = GetPageCount(_audioApps.Count);
                 if (_currentPage >= totalPages)
                 {
                     _currentPage = Math.Max(0, totalPages - 1);
@@ -752,9 +753,7 @@ public partial class RadialMenuWindow : Window
                         string.Equals(a.Key, keepKey, StringComparison.OrdinalIgnoreCase));
                     if (idxInList >= 0)
                     {
-                        _currentPage = idxInList / AppSlotPetalIndices.Length;
-                        var slot = idxInList % AppSlotPetalIndices.Length;
-                        _selectedIndex = AppSlotPetalIndices[slot];
+                        (_currentPage, _selectedIndex) = GetItemLocation(_audioApps.Count, idxInList);
                     }
                 }
                 else if (_selectedIndex == BackPetalIndex && _audioApps.Count > 0)
@@ -796,9 +795,9 @@ public partial class RadialMenuWindow : Window
 
         DisarmBackConfirmation();
 
-        if (_selectedIndex == PageScrollPetalIndex)
+        if (NeedsPaging(_audioApps.Count) && _selectedIndex == PageScrollPetalIndex)
         {
-            var totalPages = GetTotalPages();
+            var totalPages = GetPageCount(_audioApps.Count);
             if (totalPages > 1)
             {
                 var step = _pageDirection == PageScrollDirection.Backward ? -1 : 1;
@@ -851,21 +850,71 @@ public partial class RadialMenuWindow : Window
         _backConfirmTimer.Stop();
     }
 
-    private int GetTotalPages()
+    private static bool NeedsPaging(int totalItems) => totalItems > SinglePageSlotIndices.Length;
+
+    private static int[] GetSlotLayout(int totalItems) =>
+        NeedsPaging(totalItems) ? MultiPageSlotIndices : SinglePageSlotIndices;
+
+    private static int GetPageCount(int totalItems) =>
+        NeedsPaging(totalItems)
+            ? Math.Max(1, (int)Math.Ceiling(totalItems / (double)MultiPageSlotIndices.Length))
+            : 1;
+
+    private static (int Page, int PetalIndex) GetItemLocation(int totalItems, int itemIndex)
     {
-        return Math.Max(1, (int)Math.Ceiling(_audioApps.Count / (double)AppSlotPetalIndices.Length));
+        var layout = GetSlotLayout(totalItems);
+        var page = itemIndex / layout.Length;
+        var slot = itemIndex % layout.Length;
+        return (page, layout[slot]);
+    }
+
+    private static int GetItemIndexForPetal(int totalItems, int currentPage, int petalIndex)
+    {
+        var layout = GetSlotLayout(totalItems);
+        var slotPos = Array.IndexOf(layout, petalIndex);
+        if (slotPos < 0)
+        {
+            return -1;
+        }
+
+        var idx = (currentPage * layout.Length) + slotPos;
+        return idx >= 0 && idx < totalItems ? idx : -1;
+    }
+
+    private bool TryHandleSmartPaging(int totalItems, ref int currentPage, int prevIndex, int nextIndex, int delta)
+    {
+        if (!NeedsPaging(totalItems))
+        {
+            _pageDirection = PageScrollDirection.None;
+            return false;
+        }
+
+        var totalPages = GetPageCount(totalItems);
+        if (nextIndex == PageScrollPetalIndex && totalPages > 1)
+        {
+            if (prevIndex == 3 || delta > 0)
+            {
+                _pageDirection = PageScrollDirection.Forward;
+                currentPage = (currentPage + 1) % totalPages;
+                return true;
+            }
+
+            if (prevIndex == 5 || delta < 0)
+            {
+                _pageDirection = PageScrollDirection.Backward;
+                currentPage = (currentPage - 1 + totalPages) % totalPages;
+                return true;
+            }
+        }
+
+        _pageDirection = PageScrollDirection.None;
+        return false;
     }
 
     private AudioAppEntry? GetAppAtPetalIndex(int petalIndex)
     {
-        var slotPos = Array.IndexOf(AppSlotPetalIndices, petalIndex);
-        if (slotPos < 0)
-        {
-            return null;
-        }
-
-        var appIndex = (_currentPage * AppSlotPetalIndices.Length) + slotPos;
-        return appIndex >= 0 && appIndex < _audioApps.Count ? _audioApps[appIndex] : null;
+        var idx = GetItemIndexForPetal(_audioApps.Count, _currentPage, petalIndex);
+        return idx >= 0 ? _audioApps[idx] : null;
     }
 
     private void MoveWindowToCursor()
@@ -877,53 +926,95 @@ public partial class RadialMenuWindow : Window
         Top = targetTop;
     }
 
-    private void EnterSettingsMenu(int selectedIndex = 0)
+    private void EnterSettingsMenu(int selectedItemIndex = 0)
     {
         StopPinFollowTimer();
         TransitionToView(() =>
         {
             _mode = MenuViewMode.SettingsMenu;
-            _selectedIndex = selectedIndex;
+            _pageDirection = PageScrollDirection.None;
+            var safeItem = Math.Clamp(selectedItemIndex, 0, SettingsEntries.Length - 1);
+            (_settingsPage, _selectedIndex) = GetItemLocation(SettingsEntries.Length, safeItem);
         });
     }
 
     private void HandleSettingsMenuConfirm()
     {
-        if (_selectedIndex == 0)
-        {
-            TransitionToView(() =>
-            {
-                _mode = MenuViewMode.PositionSettings;
-                _selectedIndex = _settingsService.Current.PositionMode == MenuPositionMode.Pinned ? 0 : 1;
-            });
-        }
-        else if (_selectedIndex == 1)
-        {
-            TransitionToView(() =>
-            {
-                _mode = MenuViewMode.AutostartSettings;
-                _selectedIndex = 0;
-            });
-        }
-        else if (_selectedIndex == 2)
-        {
-            TransitionToView(() =>
-            {
-                _pendingVolumeStep = Math.Clamp(_settingsService.Current.VolumeStepPercent, 1, 100);
-                _mode = MenuViewMode.VolumeStepAdjust;
-            }, fanOutNewPetals: false);
-        }
-        else if (_selectedIndex == 3)
-        {
-            EnterThemeSettings();
-        }
-        else if (_selectedIndex == BackPetalIndex)
+        if (_selectedIndex == BackPetalIndex)
         {
             TransitionToView(() =>
             {
                 _mode = MenuViewMode.MainMenu;
                 _selectedIndex = SettingsPetalIndex;
             });
+            return;
+        }
+
+        var itemIdx = GetItemIndexForPetal(SettingsEntries.Length, _settingsPage, _selectedIndex);
+        if (itemIdx < 0)
+        {
+            return;
+        }
+
+        switch (SettingsEntries[itemIdx].Id)
+        {
+            case "position":
+                TransitionToView(() =>
+                {
+                    _mode = MenuViewMode.PositionSettings;
+                    _selectedIndex = _settingsService.Current.PositionMode == MenuPositionMode.Pinned ? 0 : 1;
+                });
+                break;
+
+            case "autostart":
+                TransitionToView(() =>
+                {
+                    _mode = MenuViewMode.AutostartSettings;
+                    _selectedIndex = 0;
+                });
+                break;
+
+            case "step":
+                TransitionToView(() =>
+                {
+                    _pendingVolumeStep = Math.Clamp(_settingsService.Current.VolumeStepPercent, 1, 100);
+                    _mode = MenuViewMode.VolumeStepAdjust;
+                }, fanOutNewPetals: false);
+                break;
+
+            case "themes":
+                EnterThemeSettings();
+                break;
+
+            case "animations":
+                TransitionToView(() =>
+                {
+                    _mode = MenuViewMode.AnimationSettings;
+                    _selectedIndex = 0;
+                });
+                break;
+        }
+    }
+
+    private void HandleAnimationSettingsConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            EnterSettingsMenu(selectedItemIndex: 4);
+            return;
+        }
+
+        if (_selectedIndex == 0)
+        {
+            _settingsService.Current.OpenCloseAnimationEnabled = !_settingsService.Current.OpenCloseAnimationEnabled;
+            _settingsService.Save();
+            UpdateCenterText();
+        }
+        else if (_selectedIndex == 1)
+        {
+            _settingsService.Current.PetalHoverPopAnimationEnabled = !_settingsService.Current.PetalHoverPopAnimationEnabled;
+            _settingsService.Save();
+            UpdatePetalSelectionVisuals(animate: CanAnimatePetalPop);
         }
     }
 
@@ -937,8 +1028,7 @@ public partial class RadialMenuWindow : Window
                 string.Equals(p.Name, _theme.ActiveThemeName, StringComparison.OrdinalIgnoreCase));
             if (activeIdx >= 0)
             {
-                _themePage = activeIdx / AppSlotPetalIndices.Length;
-                _selectedIndex = AppSlotPetalIndices[activeIdx % AppSlotPetalIndices.Length];
+                (_themePage, _selectedIndex) = GetItemLocation(_themePacks.Count, activeIdx);
             }
             else
             {
@@ -954,7 +1044,7 @@ public partial class RadialMenuWindow : Window
     {
         if (_selectedIndex == BackPetalIndex)
         {
-            EnterSettingsMenu(selectedIndex: 3);
+            EnterSettingsMenu(selectedItemIndex: 3);
             return;
         }
 
@@ -970,28 +1060,17 @@ public partial class RadialMenuWindow : Window
         RenderCurrentView();
     }
 
-    private int GetTotalThemePages()
-    {
-        return Math.Max(1, (int)Math.Ceiling(_themePacks.Count / (double)AppSlotPetalIndices.Length));
-    }
-
     private ThemePackInfo? GetThemePackAtPetalIndex(int petalIndex)
     {
-        var slotPos = Array.IndexOf(AppSlotPetalIndices, petalIndex);
-        if (slotPos < 0)
-        {
-            return null;
-        }
-
-        var packIdx = (_themePage * AppSlotPetalIndices.Length) + slotPos;
-        return packIdx >= 0 && packIdx < _themePacks.Count ? _themePacks[packIdx] : null;
+        var idx = GetItemIndexForPetal(_themePacks.Count, _themePage, petalIndex);
+        return idx >= 0 ? _themePacks[idx] : null;
     }
 
     private void HandleAutostartSettingsConfirm()
     {
         if (_selectedIndex == BackPetalIndex)
         {
-            EnterSettingsMenu(selectedIndex: 1);
+            EnterSettingsMenu(selectedItemIndex: 1);
             return;
         }
 
@@ -1061,11 +1140,11 @@ public partial class RadialMenuWindow : Window
             _settingsService.Current.PositionMode = MenuPositionMode.FollowCursor;
             _settingsService.Save();
             MoveWindowToCursor();
-            EnterSettingsMenu(selectedIndex: 0);
+            EnterSettingsMenu(selectedItemIndex: 0);
         }
         else if (_selectedIndex == BackPetalIndex)
         {
-            EnterSettingsMenu(selectedIndex: 0);
+            EnterSettingsMenu(selectedItemIndex: 0);
         }
     }
 
@@ -1126,7 +1205,7 @@ public partial class RadialMenuWindow : Window
             _settingsService.Current.PinnedCenterX = _pendingPinCenterX;
             _settingsService.Current.PinnedCenterY = _pendingPinCenterY;
             _settingsService.Save();
-            EnterSettingsMenu(selectedIndex: 0);
+            EnterSettingsMenu(selectedItemIndex: 0);
         }
         else
         {
@@ -1212,13 +1291,20 @@ public partial class RadialMenuWindow : Window
                 BuildThemeSettings();
                 UpdatePetalSelectionVisuals(animate: animateSelection);
                 break;
+
+            case MenuViewMode.AnimationSettings:
+                BuildAnimationSettings();
+                UpdatePetalSelectionVisuals(animate: animateSelection);
+                break;
         }
     }
 
     private void UpdatePetalSelectionVisuals(bool animate)
     {
-        var allowMotion = animate && SystemParameters.ClientAreaAnimation;
-        var popDist = _theme.Config.SelectedPopOutDistance;
+        var allowMotion = animate && CanAnimatePetalPop;
+        var popDist = _settingsService.Current.PetalHoverPopAnimationEnabled
+            ? _theme.Config.SelectedPopOutDistance
+            : 0.0;
         var slideDuration = new Duration(TimeSpan.FromMilliseconds(_theme.Config.SlideDurationMs));
 
         for (var i = 0; i < PetalCount; i++)
@@ -1370,20 +1456,16 @@ public partial class RadialMenuWindow : Window
 
             case MenuViewMode.MixerApps:
             {
-                var totalPages = GetTotalPages();
+                var totalPages = GetPageCount(_audioApps.Count);
                 if (_selectedIndex == BackPetalIndex)
                 {
                     return _backArmed ? ("Ещё раз", "нажми") : ("Назад", "×2");
                 }
 
-                if (_selectedIndex == PageScrollPetalIndex)
+                if (NeedsPaging(_audioApps.Count) && _selectedIndex == PageScrollPetalIndex)
                 {
-                    if (totalPages > 1)
-                    {
-                        var dirLabel = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
-                        return (dirLabel, $"{_currentPage + 1}/{totalPages}");
-                    }
-                    return ("Микшер", "1/1");
+                    var dirLabel = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
+                    return (dirLabel, $"{_currentPage + 1}/{totalPages}");
                 }
 
                 var selectedApp = GetAppAtPetalIndex(_selectedIndex);
@@ -1397,46 +1479,66 @@ public partial class RadialMenuWindow : Window
                     ? "..."
                     : _audioApps.Count == 0
                         ? "пусто"
-                        : $"{_currentPage + 1}/{totalPages}";
+                        : totalPages > 1
+                            ? $"{_currentPage + 1}/{totalPages}"
+                            : null;
                 return ("Микшер", sub);
             }
 
             case MenuViewMode.SettingsMenu:
             {
-                var modeText = _settingsService.Current.PositionMode == MenuPositionMode.Pinned ? "Закреп." : "Курсор";
-                var autostartSub = !_settingsService.Current.AutostartEnabled
-                    ? "Выкл"
-                    : _settingsService.Current.AutostartAsAdmin
-                        ? "Вкл (Адм)"
-                        : "Вкл";
-                var stepSub = $"±{_settingsService.Current.VolumeStepPercent}%";
-                return _selectedIndex switch
-                {
-                    0 => ("Позиция", modeText),
-                    1 => ("Автозапуск", autostartSub),
-                    2 => ("Шаг звука", stepSub),
-                    3 => ("Темы", Truncate(_theme.ActiveThemeName, 12)),
-                    BackPetalIndex => ("Назад", null),
-                    _ => ("Настройки", null)
-                };
-            }
-
-            case MenuViewMode.ThemeSettings:
-            {
-                var totalPages = GetTotalThemePages();
+                var totalPages = GetPageCount(SettingsEntries.Length);
                 if (_selectedIndex == BackPetalIndex)
                 {
                     return ("Назад", null);
                 }
 
-                if (_selectedIndex == PageScrollPetalIndex)
+                if (NeedsPaging(SettingsEntries.Length) && _selectedIndex == PageScrollPetalIndex)
                 {
-                    if (totalPages > 1)
+                    var dirLabel = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
+                    return (dirLabel, $"{_settingsPage + 1}/{totalPages}");
+                }
+
+                var itemIdx = GetItemIndexForPetal(SettingsEntries.Length, _settingsPage, _selectedIndex);
+                if (itemIdx >= 0)
+                {
+                    var entry = SettingsEntries[itemIdx];
+                    var sub = entry.Id switch
                     {
-                        var dirLabel = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
-                        return (dirLabel, $"{_themePage + 1}/{totalPages}");
-                    }
-                    return ("Темы", "1/1");
+                        "position" => _settingsService.Current.PositionMode == MenuPositionMode.Pinned ? "Закреп." : "Курсор",
+                        "autostart" => !_settingsService.Current.AutostartEnabled
+                            ? "Выкл"
+                            : _settingsService.Current.AutostartAsAdmin
+                                ? "Вкл (Адм)"
+                                : "Вкл",
+                        "step" => $"±{_settingsService.Current.VolumeStepPercent}%",
+                        "themes" => Truncate(_theme.ActiveThemeName, 12),
+                        "animations" => (_settingsService.Current.OpenCloseAnimationEnabled, _settingsService.Current.PetalHoverPopAnimationEnabled) switch
+                        {
+                            (true, true) => "Вкл",
+                            (false, false) => "Выкл",
+                            _ => "Частично"
+                        },
+                        _ => null
+                    };
+                    return (entry.Title, sub);
+                }
+
+                return ("Настройки", null);
+            }
+
+            case MenuViewMode.ThemeSettings:
+            {
+                var totalPages = GetPageCount(_themePacks.Count);
+                if (_selectedIndex == BackPetalIndex)
+                {
+                    return ("Назад", null);
+                }
+
+                if (NeedsPaging(_themePacks.Count) && _selectedIndex == PageScrollPetalIndex)
+                {
+                    var dirLabel = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
+                    return (dirLabel, $"{_themePage + 1}/{totalPages}");
                 }
 
                 var pack = GetThemePackAtPetalIndex(_selectedIndex);
@@ -1447,6 +1549,19 @@ public partial class RadialMenuWindow : Window
                 }
 
                 return ("Темы", Truncate(_theme.ActiveThemeName, 12));
+            }
+
+            case MenuViewMode.AnimationSettings:
+            {
+                var openOn = _settingsService.Current.OpenCloseAnimationEnabled;
+                var popOn = _settingsService.Current.PetalHoverPopAnimationEnabled;
+                return _selectedIndex switch
+                {
+                    0 => ("Появление", openOn ? "Вкл" : "Выкл"),
+                    1 => ("Выдвижение", popOn ? "Вкл" : "Выкл"),
+                    BackPetalIndex => ("Назад", null),
+                    _ => ("Анимации", null)
+                };
             }
 
             case MenuViewMode.PositionSettings:
@@ -1639,15 +1754,16 @@ public partial class RadialMenuWindow : Window
 
     private void BuildMixerApps()
     {
-        var totalPages = GetTotalPages();
+        var hasPaging = NeedsPaging(_audioApps.Count);
+        var totalPages = GetPageCount(_audioApps.Count);
 
         for (var i = 0; i < PetalCount; i++)
         {
             var index = i;
-            var isPagePetal = index == PageScrollPetalIndex;
+            var isPagePetal = hasPaging && index == PageScrollPetalIndex;
             var isBackPetal = index == BackPetalIndex;
             var app = (!isPagePetal && !isBackPetal) ? GetAppAtPetalIndex(index) : null;
-            var isEmpty = (!isPagePetal && !isBackPetal && app == null) || (isPagePetal && totalPages <= 1);
+            var isEmpty = !isPagePetal && !isBackPetal && app == null;
 
             AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
             {
@@ -1790,25 +1906,33 @@ public partial class RadialMenuWindow : Window
 
     private void BuildSettingsMenu()
     {
+        var hasPaging = NeedsPaging(SettingsEntries.Length);
+        var totalPages = GetPageCount(SettingsEntries.Length);
+
         for (var i = 0; i < PetalCount; i++)
         {
             var index = i;
-            var iconName = index switch
-            {
-                0 => "pin",
-                1 => "power",
-                2 => "step",
-                3 => "theme",
-                BackPetalIndex => "back",
-                _ => null
-            };
-            var isEmpty = iconName == null;
+            var isPagePetal = hasPaging && index == PageScrollPetalIndex;
+            var isBackPetal = index == BackPetalIndex;
+            var itemIdx = (!isPagePetal && !isBackPetal)
+                ? GetItemIndexForPetal(SettingsEntries.Length, _settingsPage, index)
+                : -1;
+            var entry = itemIdx >= 0 ? SettingsEntries[itemIdx] : null;
+            var isEmpty = !isPagePetal && !isBackPetal && entry == null;
 
             AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
             {
-                if (iconName != null)
+                if (isPagePetal)
                 {
-                    AttachIconSlot(container, center, iconName, 22.0, registerStyle);
+                    AttachPageScrollPetal(container, center, _settingsPage, totalPages, registerStyle);
+                }
+                else if (isBackPetal)
+                {
+                    AttachIconSlot(container, center, "back", 22.0, registerStyle);
+                }
+                else if (entry != null)
+                {
+                    AttachIconSlot(container, center, entry.IconName, 22.0, registerStyle);
                 }
                 else
                 {
@@ -1823,53 +1947,22 @@ public partial class RadialMenuWindow : Window
 
     private void BuildThemeSettings()
     {
-        var totalPages = GetTotalThemePages();
+        var hasPaging = NeedsPaging(_themePacks.Count);
+        var totalPages = GetPageCount(_themePacks.Count);
 
         for (var i = 0; i < PetalCount; i++)
         {
             var index = i;
-            var isPagePetal = index == PageScrollPetalIndex;
+            var isPagePetal = hasPaging && index == PageScrollPetalIndex;
             var isBackPetal = index == BackPetalIndex;
             var pack = (!isPagePetal && !isBackPetal) ? GetThemePackAtPetalIndex(index) : null;
-            var isEmpty = (!isPagePetal && !isBackPetal && pack == null) || (isPagePetal && totalPages <= 1);
+            var isEmpty = !isPagePetal && !isBackPetal && pack == null;
 
             AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
             {
                 if (isPagePetal)
                 {
-                    var arrowBlock = new TextBlock
-                    {
-                        FontFamily = _theme.UiFont,
-                        FontSize = 15,
-                        FontWeight = FontWeights.Bold,
-                        TextAlignment = TextAlignment.Center,
-                        LineHeight = 16
-                    };
-                    var pageBlock = new TextBlock
-                    {
-                        Text = $"{_themePage + 1}/{totalPages}",
-                        FontFamily = _theme.UiFont,
-                        FontSize = 10,
-                        FontWeight = FontWeights.SemiBold,
-                        TextAlignment = TextAlignment.Center
-                    };
-                    Typography.SetNumeralAlignment(pageBlock, FontNumeralAlignment.Tabular);
-
-                    var panel = CreateCenteredStack(arrowBlock, pageBlock);
-                    PlaceCenteredIn(container, panel, center, 44, 34);
-
-                    registerStyle((isSelected, fg) =>
-                    {
-                        arrowBlock.Text = totalPages <= 1
-                            ? "—"
-                            : isSelected && _pageDirection == PageScrollDirection.Forward
-                                ? "»"
-                                : isSelected && _pageDirection == PageScrollDirection.Backward
-                                    ? "«"
-                                    : "« »";
-                        arrowBlock.Foreground = fg;
-                        pageBlock.Foreground = fg;
-                    });
+                    AttachPageScrollPetal(container, center, _themePage, totalPages, registerStyle);
                 }
                 else if (isBackPetal)
                 {
@@ -1886,7 +1979,12 @@ public partial class RadialMenuWindow : Window
 
                     registerStyle((_, fg) =>
                     {
-                        if (pack.PackIcon != null)
+                        if (pack.IsBuiltIn)
+                        {
+                            // Unreplaceable built-in badge so Default theme is always recognizable.
+                            iconHost.Content = IconProvider.CreateDefaultThemeBadge(fg, 22.0);
+                        }
+                        else if (pack.PackIcon != null)
                         {
                             var img = new System.Windows.Controls.Image
                             {
@@ -1897,10 +1995,6 @@ public partial class RadialMenuWindow : Window
                             };
                             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
                             iconHost.Content = img;
-                        }
-                        else if (pack.IsBuiltIn)
-                        {
-                            iconHost.Content = _icons.GetIcon("theme", fg, 22.0);
                         }
                         else
                         {
@@ -1927,6 +2021,79 @@ public partial class RadialMenuWindow : Window
         }
 
         BuildCenterCircle();
+    }
+
+    private void BuildAnimationSettings()
+    {
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var iconName = index switch
+            {
+                0 => "appear",
+                1 => "popout",
+                BackPetalIndex => "back",
+                _ => null
+            };
+            var isEmpty = iconName == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (iconName != null)
+                {
+                    AttachIconSlot(container, center, iconName, 22.0, registerStyle);
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void AttachPageScrollPetal(
+        Canvas container,
+        System.Windows.Point center,
+        int currentPage,
+        int totalPages,
+        Action<Action<bool, SolidColorBrush>> registerStyle)
+    {
+        var arrowBlock = new TextBlock
+        {
+            FontFamily = _theme.UiFont,
+            FontSize = 15,
+            FontWeight = FontWeights.Bold,
+            TextAlignment = TextAlignment.Center,
+            LineHeight = 16
+        };
+        var pageBlock = new TextBlock
+        {
+            Text = $"{currentPage + 1}/{totalPages}",
+            FontFamily = _theme.UiFont,
+            FontSize = 10,
+            FontWeight = FontWeights.SemiBold,
+            TextAlignment = TextAlignment.Center
+        };
+        Typography.SetNumeralAlignment(pageBlock, FontNumeralAlignment.Tabular);
+
+        var panel = CreateCenteredStack(arrowBlock, pageBlock);
+        PlaceCenteredIn(container, panel, center, 44, 34);
+
+        registerStyle((isSelected, fg) =>
+        {
+            arrowBlock.Text = totalPages <= 1
+                ? "—"
+                : isSelected && _pageDirection == PageScrollDirection.Forward
+                    ? "»"
+                    : isSelected && _pageDirection == PageScrollDirection.Backward
+                        ? "«"
+                        : "« »";
+            arrowBlock.Foreground = fg;
+            pageBlock.Foreground = fg;
+        });
     }
 
     private void BuildPositionSettings()

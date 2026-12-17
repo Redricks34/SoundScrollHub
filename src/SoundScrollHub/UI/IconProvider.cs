@@ -60,6 +60,9 @@ public sealed class IconProvider
             "shield" => CreateShieldIcon(vectorBrush, size),
             "step" => CreateStepDialIcon(vectorBrush, size),
             "theme" => CreateThemeIcon(vectorBrush, size),
+            "animation" => CreateAnimationIcon(vectorBrush, size),
+            "appear" => CreateAppearIcon(vectorBrush, size),
+            "popout" => CreatePopOutIcon(vectorBrush, size),
             "back" => CreateBackSymbol(vectorBrush, size),
             _ => CreateFallbackText(iconName, vectorBrush, size)
         };
@@ -374,6 +377,132 @@ public sealed class IconProvider
             Canvas.SetTop(dot, y - 1.3);
             canvas.Children.Add(dot);
         }
+
+        return WrapIcon(canvas, size);
+    }
+
+    /// <summary>
+    /// Built-in unreplaceable badge for the Default theme (never overridden by resource packs).
+    /// </summary>
+    public static FrameworkElement CreateDefaultThemeBadge(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // Outer ring representing the standard 8-petal wheel
+        var outer = new Ellipse
+        {
+            Width = 18.0,
+            Height = 18.0,
+            Fill = System.Windows.Media.Brushes.Transparent,
+            Stroke = brush,
+            StrokeThickness = 2.0
+        };
+        Canvas.SetLeft(outer, 3.0);
+        Canvas.SetTop(outer, 3.0);
+        canvas.Children.Add(outer);
+
+        // 4 subtle cardinal spokes + solid center hub dot
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 12,3 L 12,7.5 M 12,16.5 L 12,21 M 3,12 L 7.5,12 M 16.5,12 L 21,12"),
+            Stroke = brush,
+            StrokeThickness = 1.6,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+
+        var centerDot = new Ellipse
+        {
+            Width = 5.4,
+            Height = 5.4,
+            Fill = brush
+        };
+        Canvas.SetLeft(centerDot, 9.3);
+        Canvas.SetTop(centerDot, 9.3);
+        canvas.Children.Add(centerDot);
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateAnimationIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // Motion trail arcs + moving circle
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 4,15 A 7,7 0 0 1 11,8"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 5,19 A 10,10 0 0 1 14,10"),
+            Stroke = brush,
+            StrokeThickness = 1.6,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+
+        var orb = new Ellipse
+        {
+            Width = 8.0,
+            Height = 8.0,
+            Fill = brush
+        };
+        Canvas.SetLeft(orb, 12.5);
+        Canvas.SetTop(orb, 4.5);
+        canvas.Children.Add(orb);
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateAppearIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // Bursting rays from a central dot (open/close fan-out)
+        var center = new Ellipse { Width = 6.0, Height = 6.0, Fill = brush };
+        Canvas.SetLeft(center, 9.0);
+        Canvas.SetTop(center, 9.0);
+        canvas.Children.Add(center);
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 12,3 L 12,6.2 M 12,17.8 L 12,21 M 3,12 L 6.2,12 M 17.8,12 L 21,12 M 5.6,5.6 L 7.9,7.9 M 16.1,16.1 L 18.4,18.4 M 18.4,5.6 L 16.1,7.9 M 7.9,16.1 L 5.6,18.4"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreatePopOutIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // Arrow sliding outward from an arc (petal pop-out)
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 5,17 A 10,10 0 0 1 19,17"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 12,13 L 12,4.5 M 8.5,8 L 12,4.5 L 15.5,8"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        });
 
         return WrapIcon(canvas, size);
     }
