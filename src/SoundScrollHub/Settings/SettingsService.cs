@@ -10,6 +10,13 @@ public enum MenuPositionMode
     Pinned
 }
 
+public enum OpenTriggerMode
+{
+    SinglePress,
+    DoublePress,
+    Hold
+}
+
 public sealed class AppSettings
 {
     public MenuPositionMode PositionMode { get; set; } = MenuPositionMode.FollowCursor;
@@ -21,6 +28,7 @@ public sealed class AppSettings
     public string ActiveTheme { get; set; } = "Default";
     public bool OpenCloseAnimationEnabled { get; set; } = true;
     public bool PetalHoverPopAnimationEnabled { get; set; } = true;
+    public OpenTriggerMode OpenTriggerMode { get; set; } = OpenTriggerMode.SinglePress;
 }
 
 /// <summary>

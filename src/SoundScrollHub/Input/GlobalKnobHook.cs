@@ -20,6 +20,10 @@ public sealed class GlobalKnobHook : IDisposable
     private const uint VkVolumeUp = 0xAF;
     private const uint VkEscape = 0x1B;
 
+    private const uint InputKeyboard = 1;
+    private const uint KeyEventFKeyUp = 0x0002;
+    private static readonly IntPtr SyntheticExtraInfo = new(0x53534801);
+
     private readonly LowLevelKeyboardProc _hookProc;
     private IntPtr _hookHandle = IntPtr.Zero;
     private bool _isMuteDown;
@@ -28,10 +32,15 @@ public sealed class GlobalKnobHook : IDisposable
     private bool _disposed;
 
     /// <summary>
-    /// Fired when the knob button (VK_VOLUME_MUTE) is pressed.
+    /// Fired when the knob button (VK_VOLUME_MUTE) is pressed down (ignores key auto-repeat).
     /// Return true to swallow the key event so Windows does not mute audio.
     /// </summary>
     public event Func<bool>? KnobPressed;
+
+    /// <summary>
+    /// Fired when the knob button (VK_VOLUME_MUTE) is released.
+    /// </summary>
+    public event Action? KnobReleased;
 
     /// <summary>
     /// Fired when the knob is rotated. Delta is +1 (clockwise / Volume Up) or -1 (counter-clockwise / Volume Down).
@@ -83,6 +92,12 @@ public sealed class GlobalKnobHook : IDisposable
             {
                 var hookStruct = Marshal.PtrToStructure<KbdLlHookStruct>(lParam);
 
+                // Pass through synthetic events injected by SoundScrollHub itself (e.g. forwarded Mute).
+                if (hookStruct.DwExtraInfo == SyntheticExtraInfo)
+                {
+                    return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+                }
+
                 switch (hookStruct.VkCode)
                 {
                     case VkVolumeMute:
@@ -103,6 +118,7 @@ public sealed class GlobalKnobHook : IDisposable
                         else
                         {
                             _isMuteDown = false;
+                            KnobReleased?.Invoke();
                             if (KnobPressed != null)
                             {
                                 // Swallow matching key-up for mute when we own the knob press
@@ -194,6 +210,32 @@ public sealed class GlobalKnobHook : IDisposable
         return handled;
     }
 
+    /// <summary>
+    /// Sends a real Windows VK_VOLUME_MUTE press+release tagged so our own hook ignores it.
+    /// Used in DoublePress and Hold modes when a short single press should perform normal system mute.
+    /// </summary>
+    public static void SendSyntheticVolumeMute()
+    {
+        var inputs = new InputStruct[2];
+        inputs[0].Type = InputKeyboard;
+        inputs[0].Union.Keyboard = new KeyboardInput
+        {
+            Vk = (ushort)VkVolumeMute,
+            Flags = 0,
+            ExtraInfo = SyntheticExtraInfo
+        };
+
+        inputs[1].Type = InputKeyboard;
+        inputs[1].Union.Keyboard = new KeyboardInput
+        {
+            Vk = (ushort)VkVolumeMute,
+            Flags = KeyEventFKeyUp,
+            ExtraInfo = SyntheticExtraInfo
+        };
+
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<InputStruct>());
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -239,6 +281,47 @@ public sealed class GlobalKnobHook : IDisposable
         int nCode,
         IntPtr wParam,
         IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct InputStruct
+    {
+        public uint Type;
+        public InputUnion Union;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputUnion
+    {
+        [FieldOffset(0)]
+        public MouseInput Mouse;
+
+        [FieldOffset(0)]
+        public KeyboardInput Keyboard;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseInput
+    {
+        public int Dx;
+        public int Dy;
+        public uint MouseData;
+        public uint DwFlags;
+        public uint Time;
+        public IntPtr ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KeyboardInput
+    {
+        public ushort Vk;
+        public ushort Scan;
+        public uint Flags;
+        public uint Time;
+        public IntPtr ExtraInfo;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint nInputs, InputStruct[] pInputs, int cbSize);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
     private static extern IntPtr GetModuleHandle(string? lpModuleName);

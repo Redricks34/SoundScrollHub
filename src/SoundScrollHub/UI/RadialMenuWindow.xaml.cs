@@ -24,7 +24,8 @@ public partial class RadialMenuWindow : Window
         AutostartSettings,
         VolumeStepAdjust,
         ThemeSettings,
-        AnimationSettings
+        AnimationSettings,
+        TriggerModeSettings
     }
 
     private enum PageScrollDirection
@@ -67,7 +68,8 @@ public partial class RadialMenuWindow : Window
         new("autostart", "power", "Автозапуск"),
         new("step", "step", "Шаг звука"),
         new("themes", "theme", "Темы"),
-        new("animations", "animation", "Анимации")
+        new("animations", "animation", "Анимации"),
+        new("trigger", "trigger", "Открытие")
     };
 
     private const double CanvasSize = 280.0;
@@ -126,6 +128,7 @@ public partial class RadialMenuWindow : Window
     private int _settingsPage;
 
     public ThemeManager Theme => _theme;
+    public OpenTriggerMode CurrentOpenTriggerMode => _settingsService.Current.OpenTriggerMode;
     public bool IsMenuOpen => IsVisible && !_isClosing;
 
     private bool CanAnimateOpenClose =>
@@ -637,6 +640,10 @@ public partial class RadialMenuWindow : Window
             case MenuViewMode.AnimationSettings:
                 HandleAnimationSettingsConfirm();
                 break;
+
+            case MenuViewMode.TriggerModeSettings:
+                HandleTriggerModeSettingsConfirm();
+                break;
         }
     }
 
@@ -675,6 +682,10 @@ public partial class RadialMenuWindow : Window
 
             case MenuViewMode.AnimationSettings:
                 EnterSettingsMenu(selectedItemIndex: 4);
+                break;
+
+            case MenuViewMode.TriggerModeSettings:
+                EnterSettingsMenu(selectedItemIndex: 5);
                 break;
 
             case MenuViewMode.SettingsMenu:
@@ -993,6 +1004,44 @@ public partial class RadialMenuWindow : Window
                     _selectedIndex = 0;
                 });
                 break;
+
+            case "trigger":
+                TransitionToView(() =>
+                {
+                    _mode = MenuViewMode.TriggerModeSettings;
+                    _selectedIndex = _settingsService.Current.OpenTriggerMode switch
+                    {
+                        OpenTriggerMode.SinglePress => 0,
+                        OpenTriggerMode.DoublePress => 1,
+                        OpenTriggerMode.Hold => 2,
+                        _ => 0
+                    };
+                });
+                break;
+        }
+    }
+
+    private void HandleTriggerModeSettingsConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            EnterSettingsMenu(selectedItemIndex: 5);
+            return;
+        }
+
+        var nextMode = _selectedIndex switch
+        {
+            0 => (OpenTriggerMode?)OpenTriggerMode.SinglePress,
+            1 => OpenTriggerMode.DoublePress,
+            2 => OpenTriggerMode.Hold,
+            _ => null
+        };
+
+        if (nextMode.HasValue)
+        {
+            _settingsService.Current.OpenTriggerMode = nextMode.Value;
+            _settingsService.Save();
+            UpdateCenterText();
         }
     }
 
@@ -1296,6 +1345,11 @@ public partial class RadialMenuWindow : Window
                 BuildAnimationSettings();
                 UpdatePetalSelectionVisuals(animate: animateSelection);
                 break;
+
+            case MenuViewMode.TriggerModeSettings:
+                BuildTriggerModeSettings();
+                UpdatePetalSelectionVisuals(animate: animateSelection);
+                break;
         }
     }
 
@@ -1519,6 +1573,13 @@ public partial class RadialMenuWindow : Window
                             (false, false) => "Выкл",
                             _ => "Частично"
                         },
+                        "trigger" => _settingsService.Current.OpenTriggerMode switch
+                        {
+                            OpenTriggerMode.SinglePress => "1 клик",
+                            OpenTriggerMode.DoublePress => "2 клика",
+                            OpenTriggerMode.Hold => "Зажатие",
+                            _ => "1 клик"
+                        },
                         _ => null
                     };
                     return (entry.Title, sub);
@@ -1561,6 +1622,19 @@ public partial class RadialMenuWindow : Window
                     1 => ("Выдвижение", popOn ? "Вкл" : "Выкл"),
                     BackPetalIndex => ("Назад", null),
                     _ => ("Анимации", null)
+                };
+            }
+
+            case MenuViewMode.TriggerModeSettings:
+            {
+                var cur = _settingsService.Current.OpenTriggerMode;
+                return _selectedIndex switch
+                {
+                    0 => ("1 клик", cur == OpenTriggerMode.SinglePress ? "активно" : "сразу"),
+                    1 => ("2 клика", cur == OpenTriggerMode.DoublePress ? "активно" : "1 = Mute"),
+                    2 => ("Зажатие", cur == OpenTriggerMode.Hold ? "активно" : "клик = Mute"),
+                    BackPetalIndex => ("Назад", null),
+                    _ => ("Открытие", null)
                 };
             }
 
@@ -2032,6 +2106,38 @@ public partial class RadialMenuWindow : Window
             {
                 0 => "appear",
                 1 => "popout",
+                BackPetalIndex => "back",
+                _ => null
+            };
+            var isEmpty = iconName == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (iconName != null)
+                {
+                    AttachIconSlot(container, center, iconName, 22.0, registerStyle);
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildTriggerModeSettings()
+    {
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var iconName = index switch
+            {
+                0 => "tap1",
+                1 => "tap2",
+                2 => "hold",
                 BackPetalIndex => "back",
                 _ => null
             };

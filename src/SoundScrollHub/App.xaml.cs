@@ -5,7 +5,9 @@ using System.Drawing.Drawing2D;
 using System.Security.Principal;
 using System.Threading;
 using System.Windows;
+using System.Windows.Threading;
 using SoundScrollHub.Input;
+using SoundScrollHub.Settings;
 using SoundScrollHub.UI;
 using Forms = System.Windows.Forms;
 
@@ -22,6 +24,12 @@ public partial class App : System.Windows.Application
     private RadialMenuWindow? _radialMenu;
     private Forms.NotifyIcon? _trayIcon;
     private Icon? _generatedTrayIcon;
+
+    // Open trigger timers (DoublePress and Hold modes)
+    private DispatcherTimer? _doublePressTimer;
+    private DispatcherTimer? _holdTimer;
+    private bool _awaitingSecondPress;
+    private bool _holdPending;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -46,34 +54,119 @@ public partial class App : System.Windows.Application
         }
 
         _radialMenu = new RadialMenuWindow();
+        InitializeTriggerTimers();
         InitializeTrayIcon();
 
         _knobHook = new GlobalKnobHook();
         _knobHook.KnobPressed += OnKnobPressed;
+        _knobHook.KnobReleased += OnKnobReleased;
         _knobHook.KnobRotated += OnKnobRotated;
         _knobHook.EscapePressed += OnEscapePressed;
         _knobHook.Install();
     }
 
+    private void InitializeTriggerTimers()
+    {
+        _doublePressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(320) };
+        _doublePressTimer.Tick += (_, _) =>
+        {
+            _doublePressTimer.Stop();
+            if (_awaitingSecondPress)
+            {
+                _awaitingSecondPress = false;
+                GlobalKnobHook.SendSyntheticVolumeMute();
+            }
+        };
+
+        _holdTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _holdTimer.Tick += (_, _) =>
+        {
+            _holdTimer.Stop();
+            if (_holdPending)
+            {
+                _holdPending = false;
+                if (_radialMenu != null && !_radialMenu.IsMenuOpen)
+                {
+                    _radialMenu.ShowAtCursor();
+                }
+            }
+        };
+    }
+
     private bool OnKnobPressed()
     {
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (_radialMenu == null)
-            {
-                return;
-            }
-
-            if (_radialMenu.IsMenuOpen)
-            {
-                _radialMenu.HandleConfirmPress();
-            }
-            else
-            {
-                _radialMenu.ShowAtCursor();
-            }
-        });
+        Dispatcher.BeginInvoke(HandleKnobDownOnUiThread);
         return true;
+    }
+
+    private void OnKnobReleased()
+    {
+        Dispatcher.BeginInvoke(HandleKnobUpOnUiThread);
+    }
+
+    private void HandleKnobDownOnUiThread()
+    {
+        if (_radialMenu == null)
+        {
+            return;
+        }
+
+        // When menu is already open, every knob press is an immediate Confirm.
+        if (_radialMenu.IsMenuOpen)
+        {
+            CancelPendingOpenTriggers();
+            _radialMenu.HandleConfirmPress();
+            return;
+        }
+
+        switch (_radialMenu.CurrentOpenTriggerMode)
+        {
+            case OpenTriggerMode.SinglePress:
+                _radialMenu.ShowAtCursor();
+                break;
+
+            case OpenTriggerMode.DoublePress:
+                if (_awaitingSecondPress)
+                {
+                    _awaitingSecondPress = false;
+                    _doublePressTimer?.Stop();
+                    _radialMenu.ShowAtCursor();
+                }
+                else
+                {
+                    _awaitingSecondPress = true;
+                    _doublePressTimer?.Stop();
+                    _doublePressTimer?.Start();
+                }
+                break;
+
+            case OpenTriggerMode.Hold:
+                _holdPending = true;
+                _holdTimer?.Stop();
+                _holdTimer?.Start();
+                break;
+        }
+    }
+
+    private void HandleKnobUpOnUiThread()
+    {
+        if (!_holdPending)
+        {
+            return;
+        }
+
+        // Released before the 350ms hold threshold => perform normal Windows Volume Mute.
+        _holdPending = false;
+        _holdTimer?.Stop();
+        GlobalKnobHook.SendSyntheticVolumeMute();
+    }
+
+    private void CancelPendingOpenTriggers()
+    {
+        _awaitingSecondPress = false;
+        _holdPending = false;
+        _doublePressTimer?.Stop();
+        _holdTimer?.Stop();
     }
 
     private bool OnKnobRotated(int delta)

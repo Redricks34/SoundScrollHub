@@ -63,6 +63,10 @@ public sealed class IconProvider
             "animation" => CreateAnimationIcon(vectorBrush, size),
             "appear" => CreateAppearIcon(vectorBrush, size),
             "popout" => CreatePopOutIcon(vectorBrush, size),
+            "trigger" => CreateTriggerIcon(vectorBrush, size),
+            "tap1" => CreateTapCountIcon("1×", vectorBrush, size),
+            "tap2" => CreateTapCountIcon("2×", vectorBrush, size),
+            "hold" => CreateHoldIcon(vectorBrush, size),
             "back" => CreateBackSymbol(vectorBrush, size),
             _ => CreateFallbackText(iconName, vectorBrush, size)
         };
@@ -503,6 +507,70 @@ public sealed class IconProvider
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round
         });
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateTriggerIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // Minimalist push-button / knob press icon (down arrow onto a button bar)
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 12,3.5 L 12,13.5 M 8.5,10 L 12,13.5 L 15.5,10"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        });
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 5,18.5 L 19,18.5"),
+            Stroke = brush,
+            StrokeThickness = 2.4,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+
+        return WrapIcon(canvas, size);
+    }
+
+    private FrameworkElement CreateTapCountIcon(string label, SolidColorBrush brush, double size)
+    {
+        return new TextBlock
+        {
+            Text = label,
+            Foreground = brush,
+            FontFamily = _theme.UiFont,
+            FontSize = Math.Max(13, size * 0.68),
+            FontWeight = FontWeights.Bold,
+            TextAlignment = TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+    }
+
+    private static Viewbox CreateHoldIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // Outer timer arc + solid inner press dot (represents hold duration)
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 12,3.5 A 8.5,8.5 0 1 1 5.2,17.2"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+
+        var dot = new Ellipse { Width = 7.0, Height = 7.0, Fill = brush };
+        Canvas.SetLeft(dot, 8.5);
+        Canvas.SetTop(dot, 8.5);
+        canvas.Children.Add(dot);
 
         return WrapIcon(canvas, size);
     }
