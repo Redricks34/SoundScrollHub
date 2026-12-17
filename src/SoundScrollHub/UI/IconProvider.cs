@@ -71,6 +71,10 @@ public sealed class IconProvider
             "autoupdate" => CreateAutoUpdateIcon(vectorBrush, size),
             "layout" => CreateLayoutIcon(vectorBrush, size),
             "home" => CreateHomeIcon(vectorBrush, size),
+            "apps" => CreateAppsIcon(vectorBrush, size),
+            "add" => CreateAddIcon(vectorBrush, size),
+            "trash" => CreateTrashIcon(vectorBrush, size),
+            "replace" => CreateReplaceIcon(vectorBrush, size),
             "back" => CreateBackSymbol(vectorBrush, size),
             _ => CreateFallbackText(iconName, vectorBrush, size)
         };
@@ -669,6 +673,76 @@ public sealed class IconProvider
         canvas.Children.Add(new Path
         {
             Data = Geometry.Parse("M 4,11 L 12,4 L 20,11 M 6.5,9.5 L 6.5,19.5 L 17.5,19.5 L 17.5,9.5"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        });
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateAppsIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // 3x3 crisp app launcher dots
+        double[] coords = { 5.5, 12.0, 18.5 };
+        foreach (var y in coords)
+        {
+            foreach (var x in coords)
+            {
+                var dot = new Ellipse { Width = 3.6, Height = 3.6, Fill = brush };
+                Canvas.SetLeft(dot, x - 1.8);
+                Canvas.SetTop(dot, y - 1.8);
+                canvas.Children.Add(dot);
+            }
+        }
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateAddIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 12,5 L 12,19 M 5,12 L 19,12"),
+            Stroke = brush,
+            StrokeThickness = 2.4,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateTrashIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 4.5,7 L 19.5,7 M 9,7 L 9,4.5 L 15,4.5 L 15,7 M 6.5,7 L 7.5,19.5 L 16.5,19.5 L 17.5,7 M 10,10.5 L 10,16 M 14,10.5 L 14,16"),
+            Stroke = brush,
+            StrokeThickness = 1.9,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        });
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateReplaceIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 5,9 L 18,9 M 14.5,5.5 L 18.2,9 L 14.5,12.5 M 19,15 L 6,15 M 9.5,11.5 L 5.8,15 L 9.5,18.5"),
             Stroke = brush,
             StrokeThickness = 2.0,
             StrokeStartLineCap = PenLineCap.Round,

@@ -17,13 +17,21 @@ public enum OpenTriggerMode
     Hold
 }
 
+public sealed class LauncherAppEntry
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = string.Empty;
+    public string TargetPath { get; set; } = string.Empty;
+    public bool RunAsAdmin { get; set; }
+}
+
 public sealed class AppSettings
 {
     public static string[] CreateDefaultMainMenuSlots() =>
-        new[] { "mixer", "", "", "", "exit", "", "", "settings" };
+        new[] { "mixer", "apps", "", "", "exit", "", "", "settings" };
 
     public static List<string> CreateDefaultSettingsSlots() =>
-        new() { "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "", "", "", "" };
+        new() { "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config", "", "", "" };
 
     public MenuPositionMode PositionMode { get; set; } = MenuPositionMode.FollowCursor;
     public double PinnedCenterX { get; set; }
@@ -38,6 +46,8 @@ public sealed class AppSettings
     public bool AutoUpdateEnabled { get; set; } = true;
     public string[] MainMenuSlots { get; set; } = CreateDefaultMainMenuSlots();
     public List<string> SettingsSlots { get; set; } = CreateDefaultSettingsSlots();
+    public List<LauncherAppEntry> LauncherApps { get; set; } = new();
+    public List<string> LauncherAppSlots { get; set; } = new();
 }
 
 /// <summary>
@@ -133,8 +143,21 @@ public sealed class SettingsService
             }
         }
 
+        // Ensure "apps" exists on MainMenuSlots if upgrading from an older config with empty slots
+        if (!settings.MainMenuSlots.Any(s => string.Equals(s, "apps", StringComparison.OrdinalIgnoreCase)))
+        {
+            var emptySlot = Array.FindIndex(settings.MainMenuSlots, string.IsNullOrEmpty);
+            if (emptySlot >= 0)
+            {
+                settings.MainMenuSlots[emptySlot] = "apps";
+            }
+        }
+
         // Normalize SettingsSlots (ensure all built-in settings exist and length is a multiple of 6)
-        var requiredSettings = new[] { "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout" };
+        var requiredSettings = new[]
+        {
+            "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config"
+        };
         settings.SettingsSlots ??= AppSettings.CreateDefaultSettingsSlots();
         for (var i = 0; i < settings.SettingsSlots.Count; i++)
         {
@@ -157,11 +180,76 @@ public sealed class SettingsService
             }
         }
 
-        // Pad to full pages of 6 slots (minimum 12 slots for 8 settings across 2 pages)
+        // Pad to full pages of 6 slots (minimum 12 slots for 9 settings across 2 pages)
         var minSlots = Math.Max(12, ((settings.SettingsSlots.Count + 5) / 6) * 6);
         while (settings.SettingsSlots.Count < minSlots)
         {
             settings.SettingsSlots.Add(string.Empty);
+        }
+
+        // Normalize LauncherApps and LauncherAppSlots
+        settings.LauncherApps ??= new List<LauncherAppEntry>();
+        settings.LauncherApps.RemoveAll(a => a == null || string.IsNullOrWhiteSpace(a.TargetPath));
+        foreach (var app in settings.LauncherApps)
+        {
+            if (string.IsNullOrWhiteSpace(app.Id))
+            {
+                app.Id = Guid.NewGuid().ToString("N");
+            }
+            if (string.IsNullOrWhiteSpace(app.Name))
+            {
+                app.Name = Path.GetFileNameWithoutExtension(app.TargetPath);
+            }
+        }
+
+        settings.LauncherAppSlots ??= new List<string>();
+        var validIds = new HashSet<string>(settings.LauncherApps.Select(a => a.Id), StringComparer.OrdinalIgnoreCase);
+
+        for (var i = 0; i < settings.LauncherAppSlots.Count; i++)
+        {
+            var id = settings.LauncherAppSlots[i];
+            if (string.IsNullOrWhiteSpace(id) || !validIds.Contains(id))
+            {
+                settings.LauncherAppSlots[i] = string.Empty;
+            }
+        }
+
+        // Ensure every configured app has a slot
+        foreach (var app in settings.LauncherApps)
+        {
+            if (!settings.LauncherAppSlots.Any(s => string.Equals(s, app.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                var emptyIdx = settings.LauncherAppSlots.FindIndex(string.IsNullOrEmpty);
+                if (emptyIdx >= 0)
+                {
+                    settings.LauncherAppSlots[emptyIdx] = app.Id;
+                }
+                else
+                {
+                    settings.LauncherAppSlots.Add(app.Id);
+                }
+            }
+        }
+
+        // Keep slot count aligned cleanly: 7 slots if <=7 apps, or multiples of 6 if >7 apps
+        if (settings.LauncherApps.Count == 0)
+        {
+            settings.LauncherAppSlots.Clear();
+        }
+        else if (settings.LauncherApps.Count <= 7 && settings.LauncherAppSlots.Count <= 7)
+        {
+            while (settings.LauncherAppSlots.Count < 7)
+            {
+                settings.LauncherAppSlots.Add(string.Empty);
+            }
+        }
+        else
+        {
+            var minAppSlots = Math.Max(12, ((Math.Max(settings.LauncherAppSlots.Count, settings.LauncherApps.Count) + 5) / 6) * 6);
+            while (settings.LauncherAppSlots.Count < minAppSlots)
+            {
+                settings.LauncherAppSlots.Add(string.Empty);
+            }
         }
     }
 }

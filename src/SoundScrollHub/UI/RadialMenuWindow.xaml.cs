@@ -7,6 +7,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using SoundScrollHub.Audio;
+using SoundScrollHub.Launch;
 using SoundScrollHub.Native;
 using SoundScrollHub.Settings;
 using SoundScrollHub.Updates;
@@ -30,13 +31,17 @@ public partial class RadialMenuWindow : Window
         TriggerModeSettings,
         UpdateSettings,
         LayoutMenuPicker,
-        LayoutEditor
+        LayoutEditor,
+        AppsLauncher,
+        AppsConfigMenu,
+        AppEntrySettings
     }
 
     private enum EditableMenuTarget
     {
         MainMenu,
-        SettingsMenu
+        SettingsMenu,
+        AppsLauncher
     }
 
     private enum PageScrollDirection
@@ -81,7 +86,8 @@ public partial class RadialMenuWindow : Window
             ["animations"] = new("animations", "animation", "Анимации"),
             ["trigger"] = new("trigger", "trigger", "Открытие"),
             ["update"] = new("update", "update", "Обновление"),
-            ["layout"] = new("layout", "layout", "Раскладка")
+            ["layout"] = new("layout", "layout", "Раскладка"),
+            ["apps_config"] = new("apps_config", "apps", "Приложения")
         };
 
     private const double CanvasSize = 280.0;
@@ -140,6 +146,11 @@ public partial class RadialMenuWindow : Window
     private List<ThemePackInfo> _themePacks = new();
     private int _themePage;
     private int _settingsPage;
+
+    // Apps launcher & config state
+    private int _appsLauncherPage;
+    private int _appsConfigPage;
+    private string? _editingAppId;
 
     // In-wheel Layout Editor state (mouse unlocked while editing)
     private EditableMenuTarget _editorTarget = EditableMenuTarget.MainMenu;
@@ -628,6 +639,15 @@ public partial class RadialMenuWindow : Window
         {
             pageFlipped = TryHandleSmartPaging(_themePacks.Count, ref _themePage, prevIndex, nextIndex, delta);
         }
+        else if (_mode == MenuViewMode.AppsLauncher)
+        {
+            pageFlipped = TryHandleSmartPaging(_settingsService.Current.LauncherAppSlots.Count, ref _appsLauncherPage, prevIndex, nextIndex, delta);
+        }
+        else if (_mode == MenuViewMode.AppsConfigMenu)
+        {
+            var totalConfigItems = 1 + _settingsService.Current.LauncherApps.Count;
+            pageFlipped = TryHandleSmartPaging(totalConfigItems, ref _appsConfigPage, prevIndex, nextIndex, delta);
+        }
 
         _selectedIndex = nextIndex;
 
@@ -661,6 +681,10 @@ public partial class RadialMenuWindow : Window
                 {
                     case "mixer":
                         EnterMixerAppsMode();
+                        break;
+
+                    case "apps":
+                        EnterAppsLauncherMode();
                         break;
 
                     case "settings":
@@ -726,6 +750,18 @@ public partial class RadialMenuWindow : Window
             case MenuViewMode.LayoutEditor:
                 SaveAndExitLayoutEditor();
                 break;
+
+            case MenuViewMode.AppsLauncher:
+                HandleAppsLauncherConfirm();
+                break;
+
+            case MenuViewMode.AppsConfigMenu:
+                HandleAppsConfigConfirm();
+                break;
+
+            case MenuViewMode.AppEntrySettings:
+                HandleAppEntrySettingsConfirm();
+                break;
         }
     }
 
@@ -780,6 +816,22 @@ public partial class RadialMenuWindow : Window
 
             case MenuViewMode.LayoutEditor:
                 CancelLayoutEditor();
+                break;
+
+            case MenuViewMode.AppsConfigMenu:
+                EnterSettingsMenu("apps_config");
+                break;
+
+            case MenuViewMode.AppEntrySettings:
+                EnterAppsConfigMenu(_editingAppId);
+                break;
+
+            case MenuViewMode.AppsLauncher:
+                TransitionToView(() =>
+                {
+                    _mode = MenuViewMode.MainMenu;
+                    _selectedIndex = FindMainMenuSlotIndex("apps");
+                });
                 break;
 
             case MenuViewMode.SettingsMenu:
@@ -1173,6 +1225,238 @@ public partial class RadialMenuWindow : Window
                     _selectedIndex = 0;
                 });
                 break;
+
+            case "apps_config":
+                EnterAppsConfigMenu();
+                break;
+        }
+    }
+
+    private LauncherAppEntry? FindLauncherAppById(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        return _settingsService.Current.LauncherApps.FirstOrDefault(a =>
+            string.Equals(a.Id, id, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void EnterAppsLauncherMode()
+    {
+        TransitionToView(() =>
+        {
+            _appsLauncherPage = 0;
+            _pageDirection = PageScrollDirection.None;
+            _mode = MenuViewMode.AppsLauncher;
+            var slots = _settingsService.Current.LauncherAppSlots;
+            var firstNonEmpty = slots.FindIndex(s => !string.IsNullOrEmpty(s));
+            if (firstNonEmpty >= 0)
+            {
+                (_appsLauncherPage, _selectedIndex) = GetItemLocation(slots.Count, firstNonEmpty);
+            }
+            else
+            {
+                _selectedIndex = BackPetalIndex;
+            }
+        });
+    }
+
+    private void HandleAppsLauncherConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            TransitionToView(() =>
+            {
+                _mode = MenuViewMode.MainMenu;
+                _selectedIndex = FindMainMenuSlotIndex("apps");
+            });
+            return;
+        }
+
+        var slots = _settingsService.Current.LauncherAppSlots;
+        var slotIdx = GetItemIndexForPetal(slots.Count, _appsLauncherPage, _selectedIndex);
+        if (slotIdx < 0)
+        {
+            return;
+        }
+
+        var app = FindLauncherAppById(slots[slotIdx]);
+        if (app != null)
+        {
+            CloseMenu();
+            AppLauncherService.Launch(app);
+        }
+    }
+
+    private void EnterAppsConfigMenu(string? focusAppId = null)
+    {
+        TransitionToView(() =>
+        {
+            _pageDirection = PageScrollDirection.None;
+            _mode = MenuViewMode.AppsConfigMenu;
+            var totalItems = 1 + _settingsService.Current.LauncherApps.Count;
+
+            if (!string.IsNullOrEmpty(focusAppId))
+            {
+                var appIdx = _settingsService.Current.LauncherApps.FindIndex(a =>
+                    string.Equals(a.Id, focusAppId, StringComparison.OrdinalIgnoreCase));
+                if (appIdx >= 0)
+                {
+                    (_appsConfigPage, _selectedIndex) = GetItemLocation(totalItems, appIdx + 1);
+                    return;
+                }
+            }
+
+            _appsConfigPage = 0;
+            _selectedIndex = 0;
+        });
+    }
+
+    private void HandleAppsConfigConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            EnterSettingsMenu("apps_config");
+            return;
+        }
+
+        var totalItems = 1 + _settingsService.Current.LauncherApps.Count;
+        var itemIdx = GetItemIndexForPetal(totalItems, _appsConfigPage, _selectedIndex);
+        if (itemIdx < 0)
+        {
+            return;
+        }
+
+        if (itemIdx == 0)
+        {
+            OpenAppPickerToAdd();
+            return;
+        }
+
+        var appIndex = itemIdx - 1;
+        if (appIndex >= 0 && appIndex < _settingsService.Current.LauncherApps.Count)
+        {
+            var app = _settingsService.Current.LauncherApps[appIndex];
+            TransitionToView(() =>
+            {
+                _editingAppId = app.Id;
+                _mode = MenuViewMode.AppEntrySettings;
+                _selectedIndex = 0;
+            });
+        }
+    }
+
+    private void OpenAppPickerToAdd()
+    {
+        Hide();
+        var picker = new AppPickerWindow("Добавить приложение в колесо");
+        var picked = picker.ShowDialog() == true && !string.IsNullOrWhiteSpace(picker.SelectedTargetPath);
+
+        string? addedId = null;
+        if (picked)
+        {
+            var entry = new LauncherAppEntry
+            {
+                Name = picker.SelectedName ?? System.IO.Path.GetFileNameWithoutExtension(picker.SelectedTargetPath!),
+                TargetPath = picker.SelectedTargetPath!,
+                RunAsAdmin = false
+            };
+            _settingsService.Current.LauncherApps.Add(entry);
+            _settingsService.Save();
+            addedId = entry.Id;
+        }
+
+        ReopenWheelIntoAppsConfig(addedId);
+    }
+
+    private void OpenAppPickerToReplace(LauncherAppEntry target)
+    {
+        Hide();
+        var picker = new AppPickerWindow($"Заменить «{target.Name}»");
+        if (picker.ShowDialog() == true && !string.IsNullOrWhiteSpace(picker.SelectedTargetPath))
+        {
+            target.Name = picker.SelectedName ?? System.IO.Path.GetFileNameWithoutExtension(picker.SelectedTargetPath);
+            target.TargetPath = picker.SelectedTargetPath;
+            _settingsService.Save();
+        }
+
+        _isClosing = false;
+        _isSwitchingMenu = false;
+        _mode = MenuViewMode.AppEntrySettings;
+        _editingAppId = target.Id;
+        _selectedIndex = 0;
+        RenderCurrentView();
+        Show();
+        Win32Helper.BringToTopMostNoActivate(this);
+    }
+
+    private void ReopenWheelIntoAppsConfig(string? focusAppId)
+    {
+        _isClosing = false;
+        _isSwitchingMenu = false;
+        _mode = MenuViewMode.AppsConfigMenu;
+        _pageDirection = PageScrollDirection.None;
+        var totalItems = 1 + _settingsService.Current.LauncherApps.Count;
+
+        if (!string.IsNullOrEmpty(focusAppId))
+        {
+            var idx = _settingsService.Current.LauncherApps.FindIndex(a =>
+                string.Equals(a.Id, focusAppId, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                (_appsConfigPage, _selectedIndex) = GetItemLocation(totalItems, idx + 1);
+            }
+            else
+            {
+                _appsConfigPage = 0;
+                _selectedIndex = 0;
+            }
+        }
+        else
+        {
+            _appsConfigPage = 0;
+            _selectedIndex = 0;
+        }
+
+        RenderCurrentView();
+        Show();
+        Win32Helper.BringToTopMostNoActivate(this);
+    }
+
+    private void HandleAppEntrySettingsConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            EnterAppsConfigMenu(_editingAppId);
+            return;
+        }
+
+        var app = FindLauncherAppById(_editingAppId);
+        if (app == null)
+        {
+            EnterAppsConfigMenu();
+            return;
+        }
+
+        if (_selectedIndex == 0)
+        {
+            app.RunAsAdmin = !app.RunAsAdmin;
+            _settingsService.Save();
+            UpdateCenterText();
+        }
+        else if (_selectedIndex == 1)
+        {
+            OpenAppPickerToReplace(app);
+        }
+        else if (_selectedIndex == 2)
+        {
+            _settingsService.Current.LauncherApps.RemoveAll(a =>
+                string.Equals(a.Id, app.Id, StringComparison.OrdinalIgnoreCase));
+            _settingsService.Save();
+            _editingAppId = null;
+            EnterAppsConfigMenu();
         }
     }
 
@@ -1192,6 +1476,10 @@ public partial class RadialMenuWindow : Window
         {
             EnterLayoutEditor(EditableMenuTarget.SettingsMenu);
         }
+        else if (_selectedIndex == 2 && _settingsService.Current.LauncherApps.Count > 0)
+        {
+            EnterLayoutEditor(EditableMenuTarget.AppsLauncher);
+        }
     }
 
     private void EnterLayoutEditor(EditableMenuTarget target)
@@ -1199,9 +1487,13 @@ public partial class RadialMenuWindow : Window
         TransitionToView(() =>
         {
             _editorTarget = target;
-            _editorDraftSlots = target == EditableMenuTarget.MainMenu
-                ? new List<string>(_settingsService.Current.MainMenuSlots)
-                : new List<string>(_settingsService.Current.SettingsSlots);
+            _editorDraftSlots = target switch
+            {
+                EditableMenuTarget.MainMenu => new List<string>(_settingsService.Current.MainMenuSlots),
+                EditableMenuTarget.SettingsMenu => new List<string>(_settingsService.Current.SettingsSlots),
+                EditableMenuTarget.AppsLauncher => new List<string>(_settingsService.Current.LauncherAppSlots),
+                _ => new List<string>()
+            };
             _editorPage = 0;
             _editorPickedGlobalIndex = -1;
             _editorIsDragging = false;
@@ -1218,9 +1510,13 @@ public partial class RadialMenuWindow : Window
         {
             _settingsService.Current.MainMenuSlots = _editorDraftSlots.Take(8).ToArray();
         }
-        else
+        else if (_editorTarget == EditableMenuTarget.SettingsMenu)
         {
             _settingsService.Current.SettingsSlots = new List<string>(_editorDraftSlots);
+        }
+        else if (_editorTarget == EditableMenuTarget.AppsLauncher)
+        {
+            _settingsService.Current.LauncherAppSlots = new List<string>(_editorDraftSlots);
         }
 
         _settingsService.Save();
@@ -1239,7 +1535,13 @@ public partial class RadialMenuWindow : Window
         _editorIsDragging = false;
         _editorDragHoverPetal = -1;
 
-        var focusIdx = _editorTarget == EditableMenuTarget.MainMenu ? 0 : 1;
+        var focusIdx = _editorTarget switch
+        {
+            EditableMenuTarget.MainMenu => 0,
+            EditableMenuTarget.SettingsMenu => 1,
+            EditableMenuTarget.AppsLauncher => 2,
+            _ => 0
+        };
         TransitionToView(() =>
         {
             _mode = MenuViewMode.LayoutMenuPicker;
@@ -1420,7 +1722,19 @@ public partial class RadialMenuWindow : Window
     private void CreateEditorDragGhost(string itemId, System.Windows.Point pos)
     {
         RemoveEditorDragGhost();
-        var iconName = ResolveEditorItemIconName(itemId);
+
+        FrameworkElement ghostVisual;
+        if (_editorTarget == EditableMenuTarget.AppsLauncher)
+        {
+            var app = FindLauncherAppById(itemId);
+            ghostVisual = CreateLauncherAppVisual(app, _theme.ActiveTextBrush, 20.0);
+        }
+        else
+        {
+            var iconName = ResolveEditorItemIconName(itemId);
+            ghostVisual = _icons.GetIcon(iconName, _theme.ActiveTextBrush, 18.0);
+        }
+
         var ghost = new Border
         {
             Width = 34,
@@ -1430,7 +1744,7 @@ public partial class RadialMenuWindow : Window
             BorderBrush = _theme.ActiveBorderBrush,
             BorderThickness = new Thickness(2),
             IsHitTestVisible = false,
-            Child = _icons.GetIcon(iconName, _theme.ActiveTextBrush, 18.0)
+            Child = ghostVisual
         };
         System.Windows.Controls.Panel.SetZIndex(ghost, 20);
         Canvas.SetLeft(ghost, pos.X - 17);
@@ -1873,6 +2187,21 @@ public partial class RadialMenuWindow : Window
                 BuildLayoutEditor();
                 UpdatePetalSelectionVisuals(animate: false);
                 break;
+
+            case MenuViewMode.AppsLauncher:
+                BuildAppsLauncher();
+                UpdatePetalSelectionVisuals(animate: animateSelection);
+                break;
+
+            case MenuViewMode.AppsConfigMenu:
+                BuildAppsConfigMenu();
+                UpdatePetalSelectionVisuals(animate: animateSelection);
+                break;
+
+            case MenuViewMode.AppEntrySettings:
+                BuildAppEntrySettings();
+                UpdatePetalSelectionVisuals(animate: animateSelection);
+                break;
         }
     }
 
@@ -2026,6 +2355,7 @@ public partial class RadialMenuWindow : Window
                 return GetMainMenuSlotAction(_selectedIndex) switch
                 {
                     "mixer" => ("Микшер", null),
+                    "apps" => ("Приложения", _settingsService.Current.LauncherApps.Count > 0 ? $"{_settingsService.Current.LauncherApps.Count}" : null),
                     "exit" => ("Закрыть", null),
                     "settings" => ("Настройки", null),
                     _ => (string.Empty, null)
@@ -2111,6 +2441,7 @@ public partial class RadialMenuWindow : Window
                             _ => _updateService.CurrentVersionTag
                         },
                         "layout" => "мышкой",
+                        "apps_config" => $"{_settingsService.Current.LauncherApps.Count}",
                         _ => null
                     };
                     return (entry.Title, sub);
@@ -2196,13 +2527,17 @@ public partial class RadialMenuWindow : Window
             }
 
             case MenuViewMode.LayoutMenuPicker:
+            {
+                var appsCount = _settingsService.Current.LauncherApps.Count;
                 return _selectedIndex switch
                 {
                     0 => ("Главная", "8 слотов"),
                     1 => ("Настройки", "по стр."),
+                    2 when appsCount > 0 => ("Приложения", $"{appsCount} шт."),
                     BackPetalIndex => ("Назад", null),
                     _ => ("Раскладка", null)
                 };
+            }
 
             case MenuViewMode.LayoutEditor:
             {
@@ -2212,8 +2547,85 @@ public partial class RadialMenuWindow : Window
                     return ("Выбери", "куда →");
                 }
 
-                var title = _editorTarget == EditableMenuTarget.MainMenu ? "Главная" : $"Стр. {_editorPage + 1}/{totalPages}";
+                var title = _editorTarget switch
+                {
+                    EditableMenuTarget.MainMenu => "Главная",
+                    EditableMenuTarget.AppsLauncher => totalPages > 1 ? $"Стр. {_editorPage + 1}/{totalPages}" : "Приложения",
+                    _ => $"Стр. {_editorPage + 1}/{totalPages}"
+                };
                 return (title, "клик = ОК");
+            }
+
+            case MenuViewMode.AppsLauncher:
+            {
+                var slots = _settingsService.Current.LauncherAppSlots;
+                var totalPages = GetPageCount(slots.Count);
+                if (_selectedIndex == BackPetalIndex)
+                {
+                    return ("Назад", null);
+                }
+
+                if (NeedsPaging(slots.Count) && _selectedIndex == PageScrollPetalIndex)
+                {
+                    var dirLabel = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
+                    return (dirLabel, $"{_appsLauncherPage + 1}/{totalPages}");
+                }
+
+                var slotIdx = GetItemIndexForPetal(slots.Count, _appsLauncherPage, _selectedIndex);
+                if (slotIdx >= 0)
+                {
+                    var app = FindLauncherAppById(slots[slotIdx]);
+                    if (app != null)
+                    {
+                        return (Truncate(app.Name, 16), app.RunAsAdmin ? "Адм" : "запуск");
+                    }
+                }
+
+                return ("Приложения", _settingsService.Current.LauncherApps.Count == 0 ? "пусто" : null);
+            }
+
+            case MenuViewMode.AppsConfigMenu:
+            {
+                var apps = _settingsService.Current.LauncherApps;
+                var totalItems = 1 + apps.Count;
+                var totalPages = GetPageCount(totalItems);
+                if (_selectedIndex == BackPetalIndex)
+                {
+                    return ("Назад", null);
+                }
+
+                if (NeedsPaging(totalItems) && _selectedIndex == PageScrollPetalIndex)
+                {
+                    var dirLabel = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
+                    return (dirLabel, $"{_appsConfigPage + 1}/{totalPages}");
+                }
+
+                var itemIdx = GetItemIndexForPetal(totalItems, _appsConfigPage, _selectedIndex);
+                if (itemIdx == 0)
+                {
+                    return ("Добавить", "окно");
+                }
+
+                if (itemIdx > 0 && itemIdx - 1 < apps.Count)
+                {
+                    var app = apps[itemIdx - 1];
+                    return (Truncate(app.Name, 16), app.RunAsAdmin ? "Адм" : "настр.");
+                }
+
+                return ("Приложения", $"{apps.Count} шт.");
+            }
+
+            case MenuViewMode.AppEntrySettings:
+            {
+                var app = FindLauncherAppById(_editingAppId);
+                return _selectedIndex switch
+                {
+                    0 => ("От админа", app?.RunAsAdmin == true ? "Да" : "Нет"),
+                    1 => ("Заменить", "выбрать"),
+                    2 => ("Удалить", "из колеса"),
+                    BackPetalIndex => ("Назад", null),
+                    _ => (Truncate(app?.Name ?? "Приложение", 14), null)
+                };
             }
 
             case MenuViewMode.PositionSettings:
@@ -2374,6 +2786,10 @@ public partial class RadialMenuWindow : Window
                 if (action == "mixer")
                 {
                     AttachIconSlot(container, center, "mixer", 24.0, registerStyle);
+                }
+                else if (action == "apps")
+                {
+                    AttachIconSlot(container, center, "apps", 22.0, registerStyle);
                 }
                 else if (action == "exit")
                 {
@@ -2828,6 +3244,8 @@ public partial class RadialMenuWindow : Window
 
     private void BuildLayoutMenuPicker()
     {
+        var hasApps = _settingsService.Current.LauncherApps.Count > 0;
+
         for (var i = 0; i < PetalCount; i++)
         {
             var index = i;
@@ -2835,6 +3253,7 @@ public partial class RadialMenuWindow : Window
             {
                 0 => "home",
                 1 => "settings",
+                2 when hasApps => "apps",
                 BackPetalIndex => "back",
                 _ => null
             };
@@ -2855,19 +3274,12 @@ public partial class RadialMenuWindow : Window
         }
 
         BuildCenterCircle();
-
-        // Keep the floating dragged icon & target highlight visible across page flips.
-        if (_editorIsDragging && _editorPickedGlobalIndex >= 0 && _editorPickedGlobalIndex < _editorDraftSlots.Count)
-        {
-            CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], _editorLastMousePos);
-            UpdateEditorDropHighlight();
-        }
     }
 
     private void BuildLayoutEditor()
     {
-        var isSettings = _editorTarget == EditableMenuTarget.SettingsMenu;
-        var hasPaging = isSettings && NeedsPaging(_editorDraftSlots.Count);
+        var isSubmenu = _editorTarget != EditableMenuTarget.MainMenu;
+        var hasPaging = isSubmenu && NeedsPaging(_editorDraftSlots.Count);
         var totalPages = GetEditorPageCount();
 
         // Highlight currently picked-up petal if it lives on the visible page.
@@ -2877,7 +3289,7 @@ public partial class RadialMenuWindow : Window
         {
             var index = i;
             var isLockedPagePetal = hasPaging && index == PageScrollPetalIndex;
-            var isLockedBackPetal = isSettings && index == BackPetalIndex;
+            var isLockedBackPetal = isSubmenu && index == BackPetalIndex;
             var globalIdx = MapEditorPetalToGlobalSlot(index);
             var itemId = globalIdx >= 0 ? _editorDraftSlots[globalIdx] : string.Empty;
 
@@ -2901,8 +3313,18 @@ public partial class RadialMenuWindow : Window
                 }
                 else if (!string.IsNullOrEmpty(itemId))
                 {
-                    var iconName = ResolveEditorItemIconName(itemId);
-                    AttachIconSlot(container, center, iconName, 22.0, registerStyle);
+                    if (_editorTarget == EditableMenuTarget.AppsLauncher)
+                    {
+                        var app = FindLauncherAppById(itemId);
+                        var host = new ContentControl { IsHitTestVisible = false };
+                        PlaceCenteredIn(container, host, center, 26.0, 26.0);
+                        registerStyle((_, fg) => host.Content = CreateLauncherAppVisual(app, fg, 24.0));
+                    }
+                    else
+                    {
+                        var iconName = ResolveEditorItemIconName(itemId);
+                        AttachIconSlot(container, center, iconName, 22.0, registerStyle);
+                    }
                 }
                 else
                 {
@@ -2934,6 +3356,167 @@ public partial class RadialMenuWindow : Window
             CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], _editorLastMousePos);
             UpdateEditorDropHighlight();
         }
+    }
+
+    private void BuildAppsLauncher()
+    {
+        var slots = _settingsService.Current.LauncherAppSlots;
+        var hasPaging = NeedsPaging(slots.Count);
+        var totalPages = GetPageCount(slots.Count);
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isPagePetal = hasPaging && index == PageScrollPetalIndex;
+            var isBackPetal = index == BackPetalIndex;
+            var slotIdx = (!isPagePetal && !isBackPetal)
+                ? GetItemIndexForPetal(slots.Count, _appsLauncherPage, index)
+                : -1;
+            var app = slotIdx >= 0 ? FindLauncherAppById(slots[slotIdx]) : null;
+            var isEmpty = !isPagePetal && !isBackPetal && app == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (isPagePetal)
+                {
+                    AttachPageScrollPetal(container, center, _appsLauncherPage, totalPages, registerStyle);
+                }
+                else if (isBackPetal)
+                {
+                    AttachIconSlot(container, center, "back", 22.0, registerStyle);
+                }
+                else if (app != null)
+                {
+                    var host = new ContentControl { IsHitTestVisible = false };
+                    PlaceCenteredIn(container, host, center, 28.0, 28.0);
+                    registerStyle((_, fg) => host.Content = CreateLauncherAppVisual(app, fg, 26.0));
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildAppsConfigMenu()
+    {
+        var apps = _settingsService.Current.LauncherApps;
+        var totalItems = 1 + apps.Count;
+        var hasPaging = NeedsPaging(totalItems);
+        var totalPages = GetPageCount(totalItems);
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isPagePetal = hasPaging && index == PageScrollPetalIndex;
+            var isBackPetal = index == BackPetalIndex;
+            var itemIdx = (!isPagePetal && !isBackPetal)
+                ? GetItemIndexForPetal(totalItems, _appsConfigPage, index)
+                : -1;
+            var isAdd = itemIdx == 0;
+            var app = (itemIdx > 0 && itemIdx - 1 < apps.Count) ? apps[itemIdx - 1] : null;
+            var isEmpty = !isPagePetal && !isBackPetal && !isAdd && app == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (isPagePetal)
+                {
+                    AttachPageScrollPetal(container, center, _appsConfigPage, totalPages, registerStyle);
+                }
+                else if (isBackPetal)
+                {
+                    AttachIconSlot(container, center, "back", 22.0, registerStyle);
+                }
+                else if (isAdd)
+                {
+                    AttachIconSlot(container, center, "add", 22.0, registerStyle);
+                }
+                else if (app != null)
+                {
+                    var host = new ContentControl { IsHitTestVisible = false };
+                    PlaceCenteredIn(container, host, center, 28.0, 28.0);
+                    registerStyle((_, fg) => host.Content = CreateLauncherAppVisual(app, fg, 24.0));
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildAppEntrySettings()
+    {
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var iconName = index switch
+            {
+                0 => "shield",
+                1 => "replace",
+                2 => "trash",
+                BackPetalIndex => "back",
+                _ => null
+            };
+            var isEmpty = iconName == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (iconName != null)
+                {
+                    AttachIconSlot(container, center, iconName, 22.0, registerStyle);
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private FrameworkElement CreateLauncherAppVisual(LauncherAppEntry? app, SolidColorBrush fg, double size)
+    {
+        if (app != null)
+        {
+            var icon = AppLauncherService.GetShellIcon(app.TargetPath);
+            if (icon != null)
+            {
+                var img = new System.Windows.Controls.Image
+                {
+                    Source = icon,
+                    Width = size,
+                    Height = size,
+                    Stretch = Stretch.Uniform,
+                    IsHitTestVisible = false
+                };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                return img;
+            }
+        }
+
+        var name = app?.Name ?? "?";
+        var initials = name.Substring(0, Math.Min(2, name.Length)).ToUpperInvariant();
+        return new TextBlock
+        {
+            Text = initials,
+            Foreground = fg,
+            FontFamily = _theme.UiFont,
+            FontSize = Math.Max(12, size * 0.55),
+            FontWeight = FontWeights.Bold,
+            TextAlignment = TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
     }
 
     private void AttachPageScrollPetal(
