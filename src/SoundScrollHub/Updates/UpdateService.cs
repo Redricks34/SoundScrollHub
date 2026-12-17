@@ -1,0 +1,304 @@
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Net.Http;
+using System.Reflection;
+using System.Text.Json;
+
+namespace SoundScrollHub.Updates;
+
+public enum UpdateStatus
+{
+    Idle,
+    Checking,
+    UpToDate,
+    UpdateAvailable,
+    Downloading,
+    Installing,
+    DevBuildSkipped,
+    Error
+}
+
+public sealed record ReleaseInfo(string TagName, Version Version, string DownloadUrl, string AssetName);
+
+/// <summary>
+/// Checks GitHub Releases for newer SoundScrollHub versions, downloads the portable ZIP,
+/// and applies an in-place SoundScrollHub.exe swap without touching themes/ or settings.json.
+/// </summary>
+public sealed class UpdateService
+{
+    private const string LatestReleaseApiUrl = "https://api.github.com/repos/Redricks34/SoundScrollHub/releases/latest";
+
+    private static readonly HttpClient Http = CreateHttpClient();
+
+    public Version CurrentVersion { get; }
+    public string CurrentVersionTag => $"v{CurrentVersion.Major}.{CurrentVersion.Minor}.{CurrentVersion.Build}";
+    public UpdateStatus Status { get; private set; } = UpdateStatus.Idle;
+    public ReleaseInfo? LatestRelease { get; private set; }
+    public int DownloadProgressPercent { get; private set; }
+    public string? LastError { get; private set; }
+
+    public event Action? StateChanged;
+
+    public UpdateService()
+    {
+        var asmVersion = Assembly.GetExecutingAssembly().GetName().Version;
+        CurrentVersion = asmVersion != null
+            ? new Version(Math.Max(0, asmVersion.Major), Math.Max(0, asmVersion.Minor), Math.Max(0, asmVersion.Build))
+            : new Version(0, 1, 0);
+    }
+
+    /// <summary>
+    /// Detects if running as a multi-file dev build (SoundScrollHub.dll next to SoundScrollHub.exe).
+    /// Auto-updating a dev build would overwrite local bin\Debug binaries.
+    /// </summary>
+    public static bool IsDevelopmentBuild()
+    {
+        var exePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exePath))
+        {
+            return true;
+        }
+
+        var dir = Path.GetDirectoryName(exePath);
+        if (string.IsNullOrWhiteSpace(dir))
+        {
+            return true;
+        }
+
+        return File.Exists(Path.Combine(dir, "SoundScrollHub.dll"));
+    }
+
+    public async Task<ReleaseInfo?> CheckForUpdatesAsync()
+    {
+        if (Status == UpdateStatus.Checking || Status == UpdateStatus.Downloading || Status == UpdateStatus.Installing)
+        {
+            return LatestRelease;
+        }
+
+        SetState(UpdateStatus.Checking, progress: 0, error: null);
+
+        try
+        {
+            using var response = await Http.GetAsync(LatestReleaseApiUrl).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                SetState(UpdateStatus.Error, error: $"HTTP {(int)response.StatusCode}");
+                return null;
+            }
+
+            var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            var tagName = root.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() : null;
+            if (string.IsNullOrWhiteSpace(tagName) || !TryParseSemVer(tagName, out var remoteVersion))
+            {
+                SetState(UpdateStatus.Error, error: "Invalid tag");
+                return null;
+            }
+
+            string? zipUrl = null;
+            string? zipName = null;
+            if (root.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var asset in assetsProp.EnumerateArray())
+                {
+                    var name = asset.TryGetProperty("name", out var n) ? n.GetString() : null;
+                    var url = asset.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(name) &&
+                        !string.IsNullOrWhiteSpace(url) &&
+                        name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    {
+                        zipName = name;
+                        zipUrl = url;
+                        break;
+                    }
+                }
+            }
+
+            if (remoteVersion > CurrentVersion && !string.IsNullOrWhiteSpace(zipUrl) && !string.IsNullOrWhiteSpace(zipName))
+            {
+                LatestRelease = new ReleaseInfo(tagName, remoteVersion, zipUrl, zipName);
+                SetState(UpdateStatus.UpdateAvailable);
+                return LatestRelease;
+            }
+
+            LatestRelease = null;
+            SetState(UpdateStatus.UpToDate);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            SetState(UpdateStatus.Error, error: ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Downloads the latest release ZIP, extracts SoundScrollHub.exe, spawns the swapper script,
+    /// and invokes requestShutdown() so the running executable exits cleanly and restarts updated.
+    /// </summary>
+    public async Task<bool> DownloadAndInstallAsync(Action requestShutdown)
+    {
+        var release = LatestRelease ?? await CheckForUpdatesAsync().ConfigureAwait(false);
+        if (release == null)
+        {
+            return false;
+        }
+
+        if (IsDevelopmentBuild())
+        {
+            SetState(UpdateStatus.DevBuildSkipped, error: "Dev build");
+            return false;
+        }
+
+        var targetExe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(targetExe) || !File.Exists(targetExe))
+        {
+            SetState(UpdateStatus.Error, error: "Missing target exe");
+            return false;
+        }
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "SoundScrollHubUpdate");
+        var zipPath = Path.Combine(tempDir, "release.zip");
+        var extractDir = Path.Combine(tempDir, "extracted");
+
+        try
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+            Directory.CreateDirectory(tempDir);
+
+            SetState(UpdateStatus.Downloading, progress: 0, error: null);
+
+            using (var response = await Http.GetAsync(release.DownloadUrl, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false))
+            {
+                response.EnsureSuccessStatusCode();
+                var totalBytes = response.Content.Headers.ContentLength ?? -1L;
+
+                await using var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+                await using var output = File.Create(zipPath);
+
+                var buffer = new byte[81920];
+                long totalRead = 0;
+                int lastReported = -1;
+
+                while (true)
+                {
+                    var read = await input.ReadAsync(buffer).ConfigureAwait(false);
+                    if (read == 0)
+                    {
+                        break;
+                    }
+
+                    await output.WriteAsync(buffer.AsMemory(0, read)).ConfigureAwait(false);
+                    totalRead += read;
+
+                    if (totalBytes > 0)
+                    {
+                        var pct = (int)Math.Clamp((totalRead * 100L) / totalBytes, 0, 100);
+                        if (pct != lastReported)
+                        {
+                            lastReported = pct;
+                            SetState(UpdateStatus.Downloading, progress: pct);
+                        }
+                    }
+                }
+            }
+
+            SetState(UpdateStatus.Installing, progress: 100);
+            ZipFile.ExtractToDirectory(zipPath, extractDir, overwriteFiles: true);
+
+            var extractedExe = Directory
+                .GetFiles(extractDir, "SoundScrollHub.exe", SearchOption.AllDirectories)
+                .FirstOrDefault();
+
+            if (string.IsNullOrWhiteSpace(extractedExe) || !File.Exists(extractedExe))
+            {
+                SetState(UpdateStatus.Error, error: "SoundScrollHub.exe not found in ZIP");
+                return false;
+            }
+
+            var currentPid = Environment.ProcessId;
+            var scriptPath = Path.Combine(tempDir, "apply_update.cmd");
+            var script =
+                "@echo off\r\n" +
+                "setlocal\r\n" +
+                ":wait\r\n" +
+                $"tasklist /FI \"PID eq {currentPid}\" 2>NUL | find /I \"{currentPid}\" >NUL\r\n" +
+                "if not errorlevel 1 (\r\n" +
+                "  timeout /t 1 /nobreak >NUL\r\n" +
+                "  goto wait\r\n" +
+                ")\r\n" +
+                $"copy /Y \"{extractedExe}\" \"{targetExe}\" >NUL\r\n" +
+                $"start \"\" \"{targetExe}\" --restart\r\n" +
+                $"rmdir /S /Q \"{tempDir}\" >NUL 2>&1\r\n";
+
+            await File.WriteAllTextAsync(scriptPath, script).ConfigureAwait(false);
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/C \"\"{scriptPath}\"\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+
+            requestShutdown();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            SetState(UpdateStatus.Error, error: ex.Message);
+            return false;
+        }
+    }
+
+    private void SetState(UpdateStatus status, int? progress = null, string? error = null)
+    {
+        Status = status;
+        if (progress.HasValue)
+        {
+            DownloadProgressPercent = progress.Value;
+        }
+        LastError = error;
+        StateChanged?.Invoke();
+    }
+
+    private static bool TryParseSemVer(string tag, out Version version)
+    {
+        var cleaned = tag.Trim().TrimStart('v', 'V');
+        var dashIdx = cleaned.IndexOf('-');
+        if (dashIdx >= 0)
+        {
+            cleaned = cleaned.Substring(0, dashIdx);
+        }
+
+        if (Version.TryParse(cleaned, out var parsed))
+        {
+            version = new Version(
+                Math.Max(0, parsed.Major),
+                Math.Max(0, parsed.Minor),
+                Math.Max(0, parsed.Build));
+            return true;
+        }
+
+        version = new Version(0, 0, 0);
+        return false;
+    }
+
+    private static HttpClient CreateHttpClient()
+    {
+        var client = new HttpClient
+        {
+            Timeout = TimeSpan.FromSeconds(30)
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("SoundScrollHub-Updater/1.0");
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        return client;
+    }
+}

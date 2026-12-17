@@ -67,6 +67,8 @@ public sealed class IconProvider
             "tap1" => CreateTapCountIcon("1×", vectorBrush, size),
             "tap2" => CreateTapCountIcon("2×", vectorBrush, size),
             "hold" => CreateHoldIcon(vectorBrush, size),
+            "update" => CreateUpdateIcon(vectorBrush, size),
+            "autoupdate" => CreateAutoUpdateIcon(vectorBrush, size),
             "back" => CreateBackSymbol(vectorBrush, size),
             _ => CreateFallbackText(iconName, vectorBrush, size)
         };
@@ -571,6 +573,63 @@ public sealed class IconProvider
         Canvas.SetLeft(dot, 8.5);
         Canvas.SetTop(dot, 8.5);
         canvas.Children.Add(dot);
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateUpdateIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // Downward download arrow
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 12,4 L 12,15 M 8,11.5 L 12,15.5 L 16,11.5"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        });
+
+        // Bottom tray bar
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 5,16.5 L 5,19.5 L 19,19.5 L 19,16.5"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        });
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateAutoUpdateIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // Two opposing circular refresh arcs
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 5.5,10 A 7,7 0 0 1 17.5,7.2 M 18,4.2 L 18,7.6 L 14.6,7.6"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        });
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 18.5,14 A 7,7 0 0 1 6.5,16.8 M 6,19.8 L 6,16.4 L 9.4,16.4"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        });
 
         return WrapIcon(canvas, size);
     }

@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using SoundScrollHub.Audio;
 using SoundScrollHub.Native;
 using SoundScrollHub.Settings;
+using SoundScrollHub.Updates;
 
 namespace SoundScrollHub.UI;
 
@@ -25,7 +26,8 @@ public partial class RadialMenuWindow : Window
         VolumeStepAdjust,
         ThemeSettings,
         AnimationSettings,
-        TriggerModeSettings
+        TriggerModeSettings,
+        UpdateSettings
     }
 
     private enum PageScrollDirection
@@ -69,7 +71,8 @@ public partial class RadialMenuWindow : Window
         new("step", "step", "Шаг звука"),
         new("themes", "theme", "Темы"),
         new("animations", "animation", "Анимации"),
-        new("trigger", "trigger", "Открытие")
+        new("trigger", "trigger", "Открытие"),
+        new("update", "update", "Обновление")
     };
 
     private const double CanvasSize = 280.0;
@@ -85,6 +88,8 @@ public partial class RadialMenuWindow : Window
     private readonly SettingsService _settingsService = new();
     private readonly ThemeManager _theme;
     private readonly IconProvider _icons;
+    private readonly UpdateService _updateService;
+    private readonly Action _requestAppShutdown;
     private readonly WindowsAudioMixerService _mixerService = new();
     private readonly AutostartService _autostartService = new();
     private readonly DispatcherTimer _backConfirmTimer;
@@ -129,6 +134,7 @@ public partial class RadialMenuWindow : Window
 
     public ThemeManager Theme => _theme;
     public OpenTriggerMode CurrentOpenTriggerMode => _settingsService.Current.OpenTriggerMode;
+    public bool IsAutoUpdateEnabled => _settingsService.Current.AutoUpdateEnabled;
     public bool IsMenuOpen => IsVisible && !_isClosing;
 
     private bool CanAnimateOpenClose =>
@@ -137,10 +143,24 @@ public partial class RadialMenuWindow : Window
     private bool CanAnimatePetalPop =>
         _settingsService.Current.PetalHoverPopAnimationEnabled && SystemParameters.ClientAreaAnimation;
 
-    public RadialMenuWindow()
+    public RadialMenuWindow(UpdateService updateService, Action requestAppShutdown)
     {
+        _updateService = updateService;
+        _requestAppShutdown = requestAppShutdown;
         _theme = new ThemeManager(_settingsService.Current.ActiveTheme);
         _icons = new IconProvider(_theme);
+
+        _updateService.StateChanged += () =>
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (IsVisible && (_mode == MenuViewMode.UpdateSettings || _mode == MenuViewMode.SettingsMenu))
+                {
+                    UpdateCenterText();
+                }
+            });
+        };
+
         InitializeComponent();
         SourceInitialized += (_, _) => Win32Helper.ApplyOverlayWindowStyles(this);
 
@@ -644,6 +664,10 @@ public partial class RadialMenuWindow : Window
             case MenuViewMode.TriggerModeSettings:
                 HandleTriggerModeSettingsConfirm();
                 break;
+
+            case MenuViewMode.UpdateSettings:
+                HandleUpdateSettingsConfirm();
+                break;
         }
     }
 
@@ -686,6 +710,10 @@ public partial class RadialMenuWindow : Window
 
             case MenuViewMode.TriggerModeSettings:
                 EnterSettingsMenu(selectedItemIndex: 5);
+                break;
+
+            case MenuViewMode.UpdateSettings:
+                EnterSettingsMenu(selectedItemIndex: 6);
                 break;
 
             case MenuViewMode.SettingsMenu:
@@ -1018,6 +1046,43 @@ public partial class RadialMenuWindow : Window
                     };
                 });
                 break;
+
+            case "update":
+                TransitionToView(() =>
+                {
+                    _mode = MenuViewMode.UpdateSettings;
+                    _selectedIndex = 0;
+                });
+                break;
+        }
+    }
+
+    private void HandleUpdateSettingsConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            EnterSettingsMenu(selectedItemIndex: 6);
+            return;
+        }
+
+        if (_selectedIndex == 0)
+        {
+            if (_updateService.Status == UpdateStatus.UpdateAvailable)
+            {
+                _ = _updateService.DownloadAndInstallAsync(() => Dispatcher.BeginInvoke(_requestAppShutdown));
+            }
+            else if (_updateService.Status != UpdateStatus.Checking &&
+                     _updateService.Status != UpdateStatus.Downloading &&
+                     _updateService.Status != UpdateStatus.Installing)
+            {
+                _ = _updateService.CheckForUpdatesAsync();
+            }
+        }
+        else if (_selectedIndex == 1)
+        {
+            _settingsService.Current.AutoUpdateEnabled = !_settingsService.Current.AutoUpdateEnabled;
+            _settingsService.Save();
+            UpdateCenterText();
         }
     }
 
@@ -1350,6 +1415,11 @@ public partial class RadialMenuWindow : Window
                 BuildTriggerModeSettings();
                 UpdatePetalSelectionVisuals(animate: animateSelection);
                 break;
+
+            case MenuViewMode.UpdateSettings:
+                BuildUpdateSettings();
+                UpdatePetalSelectionVisuals(animate: animateSelection);
+                break;
         }
     }
 
@@ -1580,6 +1650,13 @@ public partial class RadialMenuWindow : Window
                             OpenTriggerMode.Hold => "Зажатие",
                             _ => "1 клик"
                         },
+                        "update" => _updateService.Status switch
+                        {
+                            UpdateStatus.UpdateAvailable => _updateService.LatestRelease?.TagName ?? "Есть!",
+                            UpdateStatus.Downloading => $"{_updateService.DownloadProgressPercent}%",
+                            UpdateStatus.Checking => "...",
+                            _ => _updateService.CurrentVersionTag
+                        },
                         _ => null
                     };
                     return (entry.Title, sub);
@@ -1635,6 +1712,32 @@ public partial class RadialMenuWindow : Window
                     2 => ("Зажатие", cur == OpenTriggerMode.Hold ? "активно" : "клик = Mute"),
                     BackPetalIndex => ("Назад", null),
                     _ => ("Открытие", null)
+                };
+            }
+
+            case MenuViewMode.UpdateSettings:
+            {
+                var autoOn = _settingsService.Current.AutoUpdateEnabled;
+                if (_selectedIndex == BackPetalIndex)
+                {
+                    return ("Назад", null);
+                }
+
+                if (_selectedIndex == 1)
+                {
+                    return ("Автообновл.", autoOn ? "Вкл" : "Выкл");
+                }
+
+                return _updateService.Status switch
+                {
+                    UpdateStatus.Checking => ("Проверка", "..."),
+                    UpdateStatus.UpToDate => ("Актуально", _updateService.CurrentVersionTag),
+                    UpdateStatus.UpdateAvailable => ("Обновить", _updateService.LatestRelease?.TagName ?? "новая"),
+                    UpdateStatus.Downloading => ("Загрузка", $"{_updateService.DownloadProgressPercent}%"),
+                    UpdateStatus.Installing => ("Установка", "перезапуск"),
+                    UpdateStatus.DevBuildSkipped => ("Dev-билд", _updateService.LatestRelease?.TagName ?? "релиз"),
+                    UpdateStatus.Error => ("Ошибка", "повторить"),
+                    _ => ("Проверить", _updateService.CurrentVersionTag)
                 };
             }
 
@@ -2138,6 +2241,37 @@ public partial class RadialMenuWindow : Window
                 0 => "tap1",
                 1 => "tap2",
                 2 => "hold",
+                BackPetalIndex => "back",
+                _ => null
+            };
+            var isEmpty = iconName == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (iconName != null)
+                {
+                    AttachIconSlot(container, center, iconName, 22.0, registerStyle);
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildUpdateSettings()
+    {
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var iconName = index switch
+            {
+                0 => "update",
+                1 => "autoupdate",
                 BackPetalIndex => "back",
                 _ => null
             };

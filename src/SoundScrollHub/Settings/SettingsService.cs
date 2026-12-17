@@ -29,6 +29,7 @@ public sealed class AppSettings
     public bool OpenCloseAnimationEnabled { get; set; } = true;
     public bool PetalHoverPopAnimationEnabled { get; set; } = true;
     public OpenTriggerMode OpenTriggerMode { get; set; } = OpenTriggerMode.SinglePress;
+    public bool AutoUpdateEnabled { get; set; } = true;
 }
 
 /// <summary>

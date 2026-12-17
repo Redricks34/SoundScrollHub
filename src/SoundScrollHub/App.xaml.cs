@@ -9,6 +9,7 @@ using System.Windows.Threading;
 using SoundScrollHub.Input;
 using SoundScrollHub.Settings;
 using SoundScrollHub.UI;
+using SoundScrollHub.Updates;
 using Forms = System.Windows.Forms;
 
 namespace SoundScrollHub;
@@ -20,9 +21,11 @@ public partial class App : System.Windows.Application
 
     private Mutex? _singleInstanceMutex;
     private bool _ownsMutex;
+    private UpdateService? _updateService;
     private GlobalKnobHook? _knobHook;
     private RadialMenuWindow? _radialMenu;
     private Forms.NotifyIcon? _trayIcon;
+    private Forms.ToolStripMenuItem? _updateTrayItem;
     private Icon? _generatedTrayIcon;
 
     // Open trigger timers (DoublePress and Hold modes)
@@ -53,7 +56,10 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        _radialMenu = new RadialMenuWindow();
+        _updateService = new UpdateService();
+        _updateService.StateChanged += OnUpdateStateChanged;
+
+        _radialMenu = new RadialMenuWindow(_updateService, Shutdown);
         InitializeTriggerTimers();
         InitializeTrayIcon();
 
@@ -63,6 +69,50 @@ public partial class App : System.Windows.Application
         _knobHook.KnobRotated += OnKnobRotated;
         _knobHook.EscapePressed += OnEscapePressed;
         _knobHook.Install();
+
+        // Check (and automatically download & apply in release builds) on every launch/autostart.
+        if (_radialMenu.IsAutoUpdateEnabled)
+        {
+            _ = RunStartupAutoUpdateAsync();
+        }
+    }
+
+    private async Task RunStartupAutoUpdateAsync()
+    {
+        if (_updateService == null)
+        {
+            return;
+        }
+
+        var release = await _updateService.CheckForUpdatesAsync().ConfigureAwait(false);
+        if (release != null && !UpdateService.IsDevelopmentBuild())
+        {
+            await _updateService.DownloadAndInstallAsync(() => Dispatcher.BeginInvoke(Shutdown))
+                .ConfigureAwait(false);
+        }
+    }
+
+    private void OnUpdateStateChanged()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_updateTrayItem == null || _updateService == null)
+            {
+                return;
+            }
+
+            _updateTrayItem.Text = _updateService.Status switch
+            {
+                UpdateStatus.Checking => "Checking for Updates...",
+                UpdateStatus.UpdateAvailable => $"Install Update ({_updateService.LatestRelease?.TagName})",
+                UpdateStatus.Downloading => $"Downloading Update ({_updateService.DownloadProgressPercent}%)...",
+                UpdateStatus.Installing => "Installing Update...",
+                UpdateStatus.UpToDate => $"Up to Date ({_updateService.CurrentVersionTag})",
+                UpdateStatus.DevBuildSkipped => $"Update Ready ({_updateService.LatestRelease?.TagName}, Dev)",
+                UpdateStatus.Error => "Check for Updates (Retry)",
+                _ => $"Check for Updates ({_updateService.CurrentVersionTag})"
+            };
+        });
     }
 
     private void InitializeTriggerTimers()
@@ -221,6 +271,13 @@ public partial class App : System.Windows.Application
         contextMenu.Items.Add("Reload Theme", null, (_, _) => _radialMenu?.ReloadTheme());
         contextMenu.Items.Add(new Forms.ToolStripSeparator());
 
+        _updateTrayItem = new Forms.ToolStripMenuItem(
+            $"Check for Updates ({_updateService?.CurrentVersionTag ?? "v0.1.0"})",
+            null,
+            (_, _) => HandleTrayUpdateClick());
+        contextMenu.Items.Add(_updateTrayItem);
+        contextMenu.Items.Add(new Forms.ToolStripSeparator());
+
         if (isAdmin)
         {
             var adminItem = new Forms.ToolStripMenuItem("Running as Administrator")
@@ -247,6 +304,25 @@ public partial class App : System.Windows.Application
         };
 
         _trayIcon.DoubleClick += (_, _) => ToggleMenu();
+    }
+
+    private void HandleTrayUpdateClick()
+    {
+        if (_updateService == null)
+        {
+            return;
+        }
+
+        if (_updateService.Status == UpdateStatus.UpdateAvailable)
+        {
+            _ = _updateService.DownloadAndInstallAsync(() => Dispatcher.BeginInvoke(Shutdown));
+        }
+        else if (_updateService.Status != UpdateStatus.Checking &&
+                 _updateService.Status != UpdateStatus.Downloading &&
+                 _updateService.Status != UpdateStatus.Installing)
+        {
+            _ = _updateService.CheckForUpdatesAsync();
+        }
     }
 
     private void OpenThemesFolder()
