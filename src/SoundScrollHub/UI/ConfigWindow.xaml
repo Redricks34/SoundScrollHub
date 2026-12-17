@@ -1,46 +1,67 @@
 <Window x:Class="SoundScrollHub.UI.ConfigWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="SoundScrollHub — Настройка"
-        Width="860"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="SoundScrollHub"
+        Width="880"
         Height="560"
-        MinWidth="780"
-        MinHeight="500"
+        MinWidth="800"
+        MinHeight="510"
         WindowStartupLocation="CenterScreen"
-        Background="#0F0F12"
+        WindowStyle="None"
+        ResizeMode="CanResize"
+        Background="#0A0A0D"
         Foreground="#F4F4F5"
         FontFamily="Segoe UI Variable Display, Bahnschrift, Segoe UI"
         TextOptions.TextFormattingMode="Ideal">
+
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="42"
+                            CornerRadius="0"
+                            GlassFrameThickness="0"
+                            ResizeBorderThickness="6"
+                            UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
+
     <Window.Resources>
-        <Style x:Key="FlatButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#27272A"/>
-            <Setter Property="Foreground" Value="#F4F4F5"/>
-            <Setter Property="BorderBrush" Value="#3F3F46"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="12,6"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+        <!-- Semantic Color Tokens (Neutral dark ramp + Single Amber Accent) -->
+        <SolidColorBrush x:Key="BgStageBrush" Color="#0A0A0D"/>
+        <SolidColorBrush x:Key="BgPanelBrush" Color="#141418"/>
+        <SolidColorBrush x:Key="BgCardBrush" Color="#1C1C22"/>
+        <SolidColorBrush x:Key="BgCardHoverBrush" Color="#24242C"/>
+        <SolidColorBrush x:Key="BorderSubtleBrush" Color="#23232B"/>
+        <SolidColorBrush x:Key="BorderStrongBrush" Color="#34343F"/>
+        <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F4F4F5"/>
+        <SolidColorBrush x:Key="TextSecondaryBrush" Color="#A1A1AA"/>
+        <SolidColorBrush x:Key="AccentBrush" Color="#F59E0B"/>
+        <SolidColorBrush x:Key="AccentHoverBrush" Color="#FBBF24"/>
+        <SolidColorBrush x:Key="AccentOnSolidBrush" Color="#18181B"/>
+        <SolidColorBrush x:Key="DangerBrush" Color="#EF4444"/>
+
+        <!-- Window Caption Icon Button -->
+        <Style x:Key="CaptionButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="36"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Bd"
                                 Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
+                                CornerRadius="6">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#3F3F46"/>
+                                <Setter TargetName="Bd" Property="Background" Value="#24242C"/>
+                                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#52525B"/>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
+                                <Setter TargetName="Bd" Property="Background" Value="#2E2E38"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -48,221 +69,700 @@
             </Setter>
         </Style>
 
-        <Style x:Key="DarkCheckBoxStyle" TargetType="CheckBox">
-            <Setter Property="Foreground" Value="#E4E4E7"/>
-            <Setter Property="FontSize" Value="12.5"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <!-- Secondary Flat Button (scales to 0.96 on press) -->
+        <Style x:Key="StudioButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource BgCardBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderStrongBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
+            <Setter Property="RenderTransform">
+                <Setter.Value>
+                    <ScaleTransform ScaleX="1" ScaleY="1"/>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="7"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgCardHoverBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#4B4B58"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter Property="RenderTransform">
+                                    <Setter.Value>
+                                        <ScaleTransform ScaleX="0.96" ScaleY="0.96"/>
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Compact Preset Chip Button -->
+        <Style x:Key="PresetChipStyle" TargetType="Button" BasedOn="{StaticResource StudioButtonStyle}">
+            <Setter Property="Padding" Value="9,4"/>
+            <Setter Property="FontSize" Value="11"/>
+        </Style>
+
+        <!-- Segmented Tab / Option RadioButton -->
+        <Style x:Key="SegmentedOptionStyle" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd"
+                                Background="Transparent"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentBrush}"/>
+                                <Setter Property="Foreground" Value="{StaticResource AccentOnSolidBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Bespoke Toggle Switch (replaces default CheckBox) -->
+        <Style x:Key="StudioToggleStyle" TargetType="CheckBox">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Grid Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <ContentPresenter Grid.Column="0"
+                                              VerticalAlignment="Center"
+                                              Margin="0,0,12,0"/>
+                            <Border x:Name="Track"
+                                    Grid.Column="1"
+                                    Width="42"
+                                    Height="24"
+                                    CornerRadius="12"
+                                    Background="#27272F"
+                                    BorderBrush="#3A3A46"
+                                    BorderThickness="1"
+                                    VerticalAlignment="Center">
+                                <Ellipse x:Name="Thumb"
+                                         Width="18"
+                                         Height="18"
+                                         Fill="#E4E4E7"
+                                         HorizontalAlignment="Left"
+                                         Margin="2,0,0,0"/>
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="{StaticResource AccentBrush}"/>
+                                <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+                                <Setter TargetName="Thumb" Property="Margin" Value="0,0,2,0"/>
+                                <Setter TargetName="Thumb" Property="Fill" Value="#18181B"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Track" Property="BorderBrush" Value="#525263"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Bespoke Studio Slider (Amber active track + dark rail + crisp round thumb) -->
+        <Style x:Key="StudioSliderStyle" TargetType="Slider">
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Grid VerticalAlignment="Center">
+                            <Border Height="6"
+                                    CornerRadius="3"
+                                    Background="#27272F"
+                                    VerticalAlignment="Center"/>
+                            <Track x:Name="PART_Track">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Height="6"
+                                                        CornerRadius="3,0,0,3"
+                                                        Background="{StaticResource AccentBrush}"
+                                                        VerticalAlignment="Center"/>
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Height="6" Background="Transparent"/>
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.IncreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Ellipse x:Name="Knob"
+                                                         Width="16"
+                                                         Height="16"
+                                                         Fill="#F4F4F5"
+                                                         Stroke="#18181B"
+                                                         StrokeThickness="2"/>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Knob" Property="Fill" Value="{StaticResource AccentHoverBrush}"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Bespoke Dark ComboBox (zero white Windows chrome) -->
+        <Style x:Key="StudioComboBoxItemStyle" TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="5"
+                                Margin="3,1"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#27272F"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentBrush}"/>
+                                <Setter Property="Foreground" Value="{StaticResource AccentOnSolidBrush}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="StudioComboBoxStyle" TargetType="ComboBox">
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+            <Setter Property="Background" Value="{StaticResource BgCardBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderStrongBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Height" Value="34"/>
+            <Setter Property="ItemContainerStyle" Value="{StaticResource StudioComboBoxItemStyle}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton x:Name="ToggleBtn"
+                                          Focusable="False"
+                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                          Cursor="Hand">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Bd"
+                                                Background="{StaticResource BgCardBrush}"
+                                                BorderBrush="{StaticResource BorderStrongBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="7">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="28"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Path Grid.Column="1"
+                                                      Data="M 0,0 L 4,4 L 8,0"
+                                                      Stroke="{StaticResource TextSecondaryBrush}"
+                                                      StrokeThickness="1.8"
+                                                      StrokeStartLineCap="Round"
+                                                      StrokeEndLineCap="Round"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgCardHoverBrush}"/>
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="#4B4B58"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+
+                            <ContentPresenter x:Name="ContentSite"
+                                              IsHitTestVisible="False"
+                                              Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                              Margin="11,0,28,0"
+                                              VerticalAlignment="Center"
+                                              HorizontalAlignment="Left"/>
+
+                            <Popup x:Name="Popup"
+                                   Placement="Bottom"
+                                   PlacementTarget="{Binding ElementName=ToggleBtn}"
+                                   IsOpen="{TemplateBinding IsDropDownOpen}"
+                                   AllowsTransparency="True"
+                                   Focusable="False"
+                                   PopupAnimation="Fade"
+                                   VerticalOffset="4">
+                                <Border MinWidth="{Binding ActualWidth, ElementName=ToggleBtn}"
+                                        MaxHeight="220"
+                                        Background="#18181E"
+                                        BorderBrush="{StaticResource BorderStrongBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="0,3">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <StackPanel IsItemsHost="True"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Window.Resources>
 
-    <Grid Margin="20">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
+    <!-- Outer Window Frame -->
+    <Border BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" Background="{StaticResource BgStageBrush}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="42"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
 
-        <!-- Header -->
-        <DockPanel Grid.Row="0" Margin="0,0,0,16">
-            <StackPanel DockPanel.Dock="Left">
-                <TextBlock Text="SoundScrollHub"
-                           FontSize="20"
-                           FontWeight="Bold"
-                           Foreground="#F4F4F5"/>
-                <TextBlock Text="Настройка раскладки лепестков и параметров колеса"
-                           FontSize="12"
-                           Foreground="#A1A1AA"
-                           Margin="0,2,0,0"/>
-            </StackPanel>
-            <Button x:Name="OpenThemesBtn"
-                    DockPanel.Dock="Right"
-                    Content="Папка тем"
-                    Style="{StaticResource FlatButtonStyle}"
-                    VerticalAlignment="Center"
-                    Click="OpenThemesBtn_Click"/>
-        </DockPanel>
+            <!-- Custom Dark Title Bar -->
+            <Border Grid.Row="0"
+                    Background="#101014"
+                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="16,0,8,0">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="10" Height="10" Fill="{StaticResource AccentBrush}" Margin="0,0,9,0"/>
+                        <TextBlock Text="SoundScrollHub"
+                                   FontSize="13.5"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   VerticalAlignment="Center"/>
+                        <Border Background="#1D1D24"
+                                CornerRadius="4"
+                                Padding="6,2"
+                                Margin="10,0,0,0"
+                                VerticalAlignment="Center">
+                            <TextBlock x:Name="ActiveThemeBadgeText"
+                                       Text="Default"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </Border>
+                    </StackPanel>
 
-        <!-- Main Two-Column Content -->
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="380"/>
-                <ColumnDefinition Width="18"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource CaptionButtonStyle}"
+                                AutomationProperties.Name="Свернуть"
+                                ToolTip="Свернуть"
+                                Click="MinimizeBtn_Click">
+                            <Rectangle Width="10" Height="1.5" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                        </Button>
+                        <Button Style="{StaticResource CaptionButtonStyle}"
+                                AutomationProperties.Name="Скрыть в трей"
+                                ToolTip="Скрыть в трей"
+                                Margin="2,0,0,0"
+                                Click="CloseBtn_Click">
+                            <Path Data="M 0,0 L 9,9 M 9,0 L 0,9"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"/>
+                        </Button>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
 
-            <!-- Left Column: Live Wheel Preview -->
-            <Border Grid.Column="0"
-                    Background="#18181B"
-                    BorderBrush="#27272A"
-                    BorderThickness="1"
-                    CornerRadius="12"
-                    Padding="16">
-                <Grid>
+            <!-- Studio Split Workspace: Left Hardware Stage | Right Inspector -->
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="430"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Left Stage: Hero Interactive Wheel Preview -->
+                <Grid Grid.Column="0" Background="{StaticResource BgStageBrush}" Margin="20,16,16,16">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <StackPanel Grid.Row="0" Margin="0,0,0,8">
-                        <TextBlock Text="Колесо (8 лепестков)"
-                                   FontSize="14"
-                                   FontWeight="SemiBold"
-                                   Foreground="#F4F4F5"/>
-                        <TextBlock Text="Перетащи кнопку справа на лепесток или меняй лепестки местами"
-                                   FontSize="11.5"
-                                   Foreground="#A1A1AA"
-                                   TextWrapping="Wrap"
-                                   Margin="0,2,0,0"/>
-                    </StackPanel>
+                    <!-- Stage Header -->
+                    <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                        <StackPanel DockPanel.Dock="Left">
+                            <TextBlock Text="РАСКЛАДКА КОЛЕСА"
+                                       FontSize="10.5"
+                                       FontWeight="Bold"
+                                       Foreground="{StaticResource AccentBrush}"/>
+                            <TextBlock Text="Перетаскивай кнопки на лепестки"
+                                       FontSize="12.5"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       Margin="0,2,0,0"/>
+                        </StackPanel>
+                        <Button x:Name="ResetLayoutBtn"
+                                DockPanel.Dock="Right"
+                                Content="Сброс"
+                                Style="{StaticResource StudioButtonStyle}"
+                                VerticalAlignment="Center"
+                                Click="ResetLayoutBtn_Click"/>
+                    </DockPanel>
 
-                    <Viewbox Grid.Row="1" Stretch="Uniform" Margin="4">
-                        <Canvas x:Name="WheelPreviewCanvas"
-                                Width="280"
-                                Height="280"
-                                Background="Transparent"
-                                AllowDrop="True"/>
-                    </Viewbox>
+                    <!-- Radial Blueprint Stage + Live Wheel -->
+                    <Grid Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <!-- Subtle studio guide rings behind the wheel -->
+                        <Ellipse Width="318" Height="318"
+                                 Stroke="#1A1A22"
+                                 StrokeThickness="1"
+                                 StrokeDashArray="3 5"
+                                 IsHitTestVisible="False"/>
+                        <Ellipse Width="356" Height="356"
+                                 Stroke="#131319"
+                                 StrokeThickness="1"
+                                 IsHitTestVisible="False"/>
 
-                    <DockPanel Grid.Row="2" Margin="0,10,0,0">
-                        <TextBlock x:Name="SelectedSlotText"
-                                   DockPanel.Dock="Left"
-                                   Text="Выбери лепесток"
-                                   FontSize="12"
-                                   Foreground="#D4D4D8"
-                                   VerticalAlignment="Center"/>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Viewbox Width="324" Height="324" Stretch="Uniform">
+                            <Canvas x:Name="WheelPreviewCanvas"
+                                    Width="280"
+                                    Height="280"
+                                    Background="Transparent"
+                                    AllowDrop="True"/>
+                        </Viewbox>
+                    </Grid>
+
+                    <!-- Selected Slot Inspector Dock -->
+                    <Border Grid.Row="2"
+                            Background="{StaticResource BgPanelBrush}"
+                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="9"
+                            Padding="12,8">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                                <TextBlock x:Name="SelectedSlotHeaderText"
+                                           Text="Нажми на лепесток или перетащи кнопку"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock x:Name="SelectedSlotHintText"
+                                           Text="Клик по лепестку + клик по кнопке справа тоже работает"
+                                           FontSize="10.5"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           Margin="0,1,0,0"/>
+                            </StackPanel>
                             <Button x:Name="ClearSlotBtn"
+                                    DockPanel.Dock="Right"
                                     Content="Очистить"
-                                    Style="{StaticResource FlatButtonStyle}"
-                                    Margin="0,0,8,0"
+                                    Style="{StaticResource StudioButtonStyle}"
+                                    VerticalAlignment="Center"
                                     IsEnabled="False"
                                     Click="ClearSlotBtn_Click"/>
-                            <Button x:Name="ResetLayoutBtn"
-                                    Content="Сброс"
-                                    Style="{StaticResource FlatButtonStyle}"
-                                    Click="ResetLayoutBtn_Click"/>
-                        </StackPanel>
-                    </DockPanel>
+                        </DockPanel>
+                    </Border>
                 </Grid>
-            </Border>
 
-            <!-- Right Column: Draggable Modules & Quick Settings -->
-            <Border Grid.Column="2"
-                    Background="#18181B"
-                    BorderBrush="#27272A"
-                    BorderThickness="1"
-                    CornerRadius="12"
-                    Padding="16">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel>
-                        <TextBlock Text="Кнопки для лепестков"
-                                   FontSize="14"
-                                   FontWeight="SemiBold"
-                                   Foreground="#F4F4F5"/>
-                        <TextBlock Text="Зажми ЛКМ и перетащи нужную кнопку на лепесток слева"
-                                   FontSize="11.5"
-                                   Foreground="#A1A1AA"
-                                   Margin="0,2,0,10"/>
+                <!-- Right Inspector Sidebar -->
+                <Border Grid.Column="1"
+                        Background="{StaticResource BgPanelBrush}"
+                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                        BorderThickness="1,0,0,0"
+                        Padding="20,16,20,16">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
 
-                        <StackPanel x:Name="DraggableActionsPanel" Margin="0,0,0,16"/>
+                        <!-- Segmented Tab Switcher -->
+                        <Border Grid.Row="0"
+                                Background="#0D0D11"
+                                BorderBrush="{StaticResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="3"
+                                Margin="0,0,0,16">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <RadioButton x:Name="TabLayoutRadio"
+                                             Grid.Column="0"
+                                             Content="Лепестки"
+                                             Style="{StaticResource SegmentedOptionStyle}"
+                                             GroupName="MainTabs"
+                                             IsChecked="True"
+                                             Checked="MainTab_Changed"/>
+                                <RadioButton x:Name="TabSettingsRadio"
+                                             Grid.Column="1"
+                                             Content="Параметры"
+                                             Style="{StaticResource SegmentedOptionStyle}"
+                                             GroupName="MainTabs"
+                                             Checked="MainTab_Changed"/>
+                            </Grid>
+                        </Border>
 
-                        <Border Height="1" Background="#27272A" Margin="0,0,0,14"/>
+                        <!-- Tab 1: Draggable Petals / Modules -->
+                        <ScrollViewer x:Name="LayoutTabPanel"
+                                      Grid.Row="1"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                                <TextBlock Text="ДОСТУПНЫЕ КНОПКИ"
+                                           FontSize="10.5"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           Margin="0,0,0,10"/>
 
-                        <TextBlock Text="Быстрые настройки"
-                                   FontSize="14"
-                                   FontWeight="SemiBold"
-                                   Foreground="#F4F4F5"
-                                   Margin="0,0,0,10"/>
+                                <StackPanel x:Name="DraggableActionsPanel"/>
 
-                        <!-- Open Trigger Mode -->
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="130"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="Открытие меню"
-                                       VerticalAlignment="Center"
-                                       FontSize="12.5"
-                                       Foreground="#D4D4D8"/>
-                            <ComboBox x:Name="TriggerModeCombo"
-                                      Grid.Column="1"
-                                      SelectionChanged="TriggerModeCombo_SelectionChanged">
-                                <ComboBoxItem Content="1 клик (сразу)" Tag="SinglePress"/>
-                                <ComboBoxItem Content="2 клика (одиночный = Mute)" Tag="DoublePress"/>
-                                <ComboBoxItem Content="Зажатие (клик = Mute)" Tag="Hold"/>
-                            </ComboBox>
-                        </Grid>
+                                <Border Background="#101014"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="12,10"
+                                        Margin="0,8,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="Свободные слоты"
+                                                   FontSize="12"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="Остальные лепестки готовы под будущие модули и пользовательские действия."
+                                                   FontSize="11"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
 
-                        <!-- Theme Selector -->
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="130"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="Тема оформления"
-                                       VerticalAlignment="Center"
-                                       FontSize="12.5"
-                                       Foreground="#D4D4D8"/>
-                            <ComboBox x:Name="ThemeCombo"
-                                      Grid.Column="1"
-                                      SelectionChanged="ThemeCombo_SelectionChanged"/>
-                        </Grid>
+                        <!-- Tab 2: Settings & Theme Controls -->
+                        <ScrollViewer x:Name="SettingsTabPanel"
+                                      Grid.Row="1"
+                                      Visibility="Collapsed"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                                <!-- Open Trigger Mode (Segmented Control) -->
+                                <TextBlock Text="РЕЖИМ ОТКРЫТИЯ КРУТИЛКОЙ"
+                                           FontSize="10.5"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           Margin="0,0,0,8"/>
 
-                        <!-- Volume Step -->
-                        <Grid Margin="0,0,0,12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="130"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="46"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="Шаг громкости"
-                                       VerticalAlignment="Center"
-                                       FontSize="12.5"
-                                       Foreground="#D4D4D8"/>
-                            <Slider x:Name="VolumeStepSlider"
-                                    Grid.Column="1"
-                                    Minimum="1"
-                                    Maximum="100"
-                                    IsSnapToTickEnabled="True"
-                                    TickFrequency="1"
-                                    VerticalAlignment="Center"
-                                    ValueChanged="VolumeStepSlider_ValueChanged"/>
-                            <TextBlock x:Name="VolumeStepValueText"
-                                       Grid.Column="2"
-                                       Text="±1%"
-                                       FontSize="12"
-                                       FontWeight="Bold"
-                                       Foreground="#F59E0B"
-                                       HorizontalAlignment="Right"
-                                       VerticalAlignment="Center"/>
-                        </Grid>
+                                <Border Background="#0D0D11"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="3">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <RadioButton x:Name="TriggerSingleRadio"
+                                                     Grid.Column="0"
+                                                     Content="1 клик"
+                                                     Style="{StaticResource SegmentedOptionStyle}"
+                                                     GroupName="TriggerModes"
+                                                     Checked="TriggerModeRadio_Checked"/>
+                                        <RadioButton x:Name="TriggerDoubleRadio"
+                                                     Grid.Column="1"
+                                                     Content="2 клика"
+                                                     Style="{StaticResource SegmentedOptionStyle}"
+                                                     GroupName="TriggerModes"
+                                                     Checked="TriggerModeRadio_Checked"/>
+                                        <RadioButton x:Name="TriggerHoldRadio"
+                                                     Grid.Column="2"
+                                                     Content="Зажатие"
+                                                     Style="{StaticResource SegmentedOptionStyle}"
+                                                     GroupName="TriggerModes"
+                                                     Checked="TriggerModeRadio_Checked"/>
+                                    </Grid>
+                                </Border>
+                                <TextBlock x:Name="TriggerModeHintText"
+                                           Text="Мгновенное открытие с одного нажатия крутилки"
+                                           FontSize="11"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           Margin="2,6,0,16"/>
 
-                        <!-- Animations -->
-                        <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                            <CheckBox x:Name="OpenAnimCheck"
-                                      Content="Анимация появления"
-                                      Style="{StaticResource DarkCheckBoxStyle}"
-                                      Margin="0,0,18,0"
-                                      Checked="AnimCheck_Changed"
-                                      Unchecked="AnimCheck_Changed"/>
-                            <CheckBox x:Name="PopAnimCheck"
-                                      Content="Выдвижение лепестков"
-                                      Style="{StaticResource DarkCheckBoxStyle}"
-                                      Checked="AnimCheck_Changed"
-                                      Unchecked="AnimCheck_Changed"/>
-                        </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
-            </Border>
+                                <!-- Theme Picker -->
+                                <TextBlock Text="ТЕМА ОФОРМЛЕНИЯ"
+                                           FontSize="10.5"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           Margin="0,0,0,8"/>
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="ThemeCombo"
+                                              Grid.Column="0"
+                                              Style="{StaticResource StudioComboBoxStyle}"
+                                              SelectionChanged="ThemeCombo_SelectionChanged"/>
+                                    <Button Grid.Column="1"
+                                            Content="Папка"
+                                            Style="{StaticResource StudioButtonStyle}"
+                                            Margin="8,0,0,0"
+                                            Click="OpenThemesBtn_Click"/>
+                                    <Button Grid.Column="2"
+                                            Content="↻"
+                                            ToolTip="Перезагрузить тему"
+                                            AutomationProperties.Name="Перезагрузить тему"
+                                            Style="{StaticResource StudioButtonStyle}"
+                                            Margin="6,0,0,0"
+                                            Padding="10,6"
+                                            Click="ReloadThemeBtn_Click"/>
+                                </Grid>
+
+                                <Border Height="1" Background="{StaticResource BorderSubtleBrush}" Margin="0,8,0,16"/>
+
+                                <!-- Volume Step Slider + Quick Presets -->
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock DockPanel.Dock="Left"
+                                               Text="ШАГ ГРОМКОСТИ"
+                                               FontSize="10.5"
+                                               FontWeight="Bold"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="VolumeStepValueText"
+                                               DockPanel.Dock="Right"
+                                               Text="±1%"
+                                               FontSize="13"
+                                               FontWeight="Bold"
+                                               Foreground="{StaticResource AccentBrush}"
+                                               Typography.NumeralAlignment="Tabular"/>
+                                </DockPanel>
+
+                                <Slider x:Name="VolumeStepSlider"
+                                        Style="{StaticResource StudioSliderStyle}"
+                                        Minimum="1"
+                                        Maximum="100"
+                                        IsSnapToTickEnabled="True"
+                                        TickFrequency="1"
+                                        ValueChanged="VolumeStepSlider_ValueChanged"/>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,6,0,16">
+                                    <Button Content="1%" Tag="1" Style="{StaticResource PresetChipStyle}" Margin="0,0,6,0" Click="VolumePreset_Click"/>
+                                    <Button Content="5%" Tag="5" Style="{StaticResource PresetChipStyle}" Margin="0,0,6,0" Click="VolumePreset_Click"/>
+                                    <Button Content="10%" Tag="10" Style="{StaticResource PresetChipStyle}" Margin="0,0,6,0" Click="VolumePreset_Click"/>
+                                    <Button Content="25%" Tag="25" Style="{StaticResource PresetChipStyle}" Margin="0,0,6,0" Click="VolumePreset_Click"/>
+                                    <Button Content="100%" Tag="100" Style="{StaticResource PresetChipStyle}" Click="VolumePreset_Click"/>
+                                </StackPanel>
+
+                                <Border Height="1" Background="{StaticResource BorderSubtleBrush}" Margin="0,0,0,16"/>
+
+                                <!-- Animation Toggles -->
+                                <TextBlock Text="АНИМАЦИИ"
+                                           FontSize="10.5"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           Margin="0,0,0,10"/>
+
+                                <Border Background="{StaticResource BgCardBrush}"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="12,10"
+                                        Margin="0,0,0,8">
+                                    <CheckBox x:Name="OpenAnimCheck"
+                                              Content="Появление и переходы меню"
+                                              Style="{StaticResource StudioToggleStyle}"
+                                              Checked="AnimCheck_Changed"
+                                              Unchecked="AnimCheck_Changed"/>
+                                </Border>
+
+                                <Border Background="{StaticResource BgCardBrush}"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="12,10">
+                                    <CheckBox x:Name="PopAnimCheck"
+                                              Content="Выдвижение выбранного лепестка"
+                                              Style="{StaticResource StudioToggleStyle}"
+                                              Checked="AnimCheck_Changed"
+                                              Unchecked="AnimCheck_Changed"/>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <!-- Subtle Footer -->
+                        <TextBlock Grid.Row="2"
+                                   Text="Окно сворачивается в трей • Колесо всегда активно"
+                                   FontSize="11"
+                                   Foreground="#71717A"
+                                   Margin="0,12,0,0"/>
+                    </Grid>
+                </Border>
+            </Grid>
         </Grid>
-
-        <!-- Footer -->
-        <TextBlock Grid.Row="2"
-                   Text="Закрытие этого окна сворачивает его в трей — колесо продолжает работать с крутилки. Открыть снова: ПКМ в трее или Настройки → Окно Hub."
-                   FontSize="11.5"
-                   Foreground="#71717A"
-                   Margin="0,12,0,0"/>
-    </Grid>
+    </Border>
 </Window>
