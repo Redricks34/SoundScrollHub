@@ -122,6 +122,10 @@ public partial class App : System.Windows.Application
 
         var contextMenu = new Forms.ContextMenuStrip();
         contextMenu.Items.Add("Toggle Menu", null, (_, _) => ToggleMenu());
+        contextMenu.Items.Add(new Forms.ToolStripSeparator());
+        contextMenu.Items.Add("Open Theme Folder", null, (_, _) => OpenThemeFolder());
+        contextMenu.Items.Add("Reload Theme", null, (_, _) => _radialMenu?.ReloadTheme());
+        contextMenu.Items.Add(new Forms.ToolStripSeparator());
 
         if (isAdmin)
         {
@@ -149,6 +153,28 @@ public partial class App : System.Windows.Application
         };
 
         _trayIcon.DoubleClick += (_, _) => ToggleMenu();
+    }
+
+    private void OpenThemeFolder()
+    {
+        var dir = _radialMenu?.Theme.ThemeDirectory;
+        if (string.IsNullOrWhiteSpace(dir))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = dir,
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+            // Ignore explorer launch errors.
+        }
     }
 
     private void RestartAsAdministrator()

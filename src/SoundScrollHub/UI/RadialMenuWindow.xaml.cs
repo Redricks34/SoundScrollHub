@@ -37,13 +37,16 @@ public partial class RadialMenuWindow : Window
         public Canvas Container { get; init; } = null!;
         public TranslateTransform Transform { get; init; } = null!;
         public Path SectorPath { get; init; } = null!;
+        public System.Windows.Controls.Image CustomPetalImage { get; init; } = null!;
+        public RotateTransform CustomPetalRotate { get; init; } = null!;
+        public double MidAngleDegrees { get; init; }
         public double UnitX { get; init; }
         public double UnitY { get; init; }
         public bool IsEmpty { get; init; }
         public Action<bool, SolidColorBrush>? ApplyStyle { get; init; }
     }
 
-    private const int PetalCount = 8;
+    private const int PetalCount = 8; // Standard 8-petal radial layout
     private const int ExitDoorPetalIndex = 4;   // Cell 5 (1-based) in MainMenu
     private const int SettingsPetalIndex = 7;   // Cell 8 (1-based) in MainMenu
     private const int PageScrollPetalIndex = 4; // Cell 5 (1-based) in MixerApps
@@ -53,44 +56,15 @@ public partial class RadialMenuWindow : Window
     private const double CanvasSize = 280.0;
     private const double Center = CanvasSize / 2.0;
 
-    // Tighter radial proportions: petals sit close to center circle with room for smooth outward pop.
-    private const double CenterCircleRadius = 40.0;
-    private const double PetalInnerRadius = 45.0;
-    private const double PetalOuterRadius = 122.0;
-    private const double PetalGapDegrees = 3.6;
-    private const double SelectedPopOutDistance = 8.0;
-    private const double PetalTuckDistance = 38.0;
-
     private const double DialOuterRadius = 96.0;
     private const double DialRingRadius = 80.0;
     private const double DialRingThickness = 14.0;
 
-    private static readonly Duration PetalSlideDuration = new(TimeSpan.FromMilliseconds(135));
     private static readonly IEasingFunction PetalSlideEase = new CubicEase { EasingMode = EasingMode.EaseOut };
     private static readonly IEasingFunction PetalTuckEase = new CubicEase { EasingMode = EasingMode.EaseIn };
 
-    // Modern crisp sans-serif stack with Windows 11 Segoe UI Variable optical display font.
-    private static readonly System.Windows.Media.FontFamily UiFont =
-        new("Segoe UI Variable Display, Bahnschrift, Segoe UI");
-    private static readonly System.Windows.Media.FontFamily SymbolFont =
-        new("Segoe UI Symbol");
-
-    // Flat, minimalist high-contrast palette (zero gradients) visible on any background.
-    private static readonly SolidColorBrush SurfaceBrush = CreateFrozenBrush(0xEB, 0x18, 0x18, 0x1B);
-    private static readonly SolidColorBrush DimSurfaceBrush = CreateFrozenBrush(0xB8, 0x18, 0x18, 0x1B);
-    private static readonly SolidColorBrush BorderBrushColor = CreateFrozenBrush(0xFF, 0xF4, 0xF4, 0xF5);
-    private static readonly SolidColorBrush DimBorderBrush = CreateFrozenBrush(0xFF, 0x71, 0x71, 0x7A);
-    private static readonly SolidColorBrush TextBrush = CreateFrozenBrush(0xFF, 0xF4, 0xF4, 0xF5);
-    private static readonly SolidColorBrush MutedTextBrush = CreateFrozenBrush(0xFF, 0xA1, 0xA1, 0xAA);
-
-    private static readonly SolidColorBrush ActiveSurfaceBrush = CreateFrozenBrush(0xFF, 0xF5, 0x9E, 0x0B);
-    private static readonly SolidColorBrush ActiveBorderBrush = CreateFrozenBrush(0xFF, 0x18, 0x18, 0x1B);
-    private static readonly SolidColorBrush ActiveTextBrush = CreateFrozenBrush(0xFF, 0x18, 0x18, 0x1B);
-
-    private static readonly SolidColorBrush ArmedBackBrush = CreateFrozenBrush(0xFF, 0xEF, 0x44, 0x44);
-    private static readonly SolidColorBrush ConfirmGreenBrush = CreateFrozenBrush(0xFF, 0x22, 0xC5, 0x5E);
-    private static readonly SolidColorBrush DialTrackBrush = CreateFrozenBrush(0xFF, 0x2E, 0x2E, 0x33);
-
+    private readonly ThemeManager _theme = new();
+    private readonly IconProvider _icons;
     private readonly WindowsAudioMixerService _mixerService = new();
     private readonly SettingsService _settingsService = new();
     private readonly AutostartService _autostartService = new();
@@ -129,10 +103,12 @@ public partial class RadialMenuWindow : Window
     // Volume step picker state
     private int _pendingVolumeStep = 1;
 
+    public ThemeManager Theme => _theme;
     public bool IsMenuOpen => IsVisible && !_isClosing;
 
     public RadialMenuWindow()
     {
+        _icons = new IconProvider(_theme);
         InitializeComponent();
         SourceInitialized += (_, _) => Win32Helper.ApplyOverlayWindowStyles(this);
 
@@ -149,6 +125,12 @@ public partial class RadialMenuWindow : Window
         _pinFollowTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
         _pinFollowTimer.Tick += (_, _) => UpdatePinnedPreviewPosition();
 
+        RenderCurrentView();
+    }
+
+    public void ReloadTheme()
+    {
+        _theme.Reload();
         RenderCurrentView();
     }
 
@@ -214,10 +196,6 @@ public partial class RadialMenuWindow : Window
         PlayCloseAnimation(gen);
     }
 
-    /// <summary>
-    /// Keeps the center circle anchored while tucking current petals inward,
-    /// swaps to the next menu state, and fans out the new petals 1 -> 8.
-    /// </summary>
     private void TransitionToView(Action applyNextState, bool fanOutNewPetals = true)
     {
         var hasCurrentPetals = _petalSlots.Any(s => s != null);
@@ -232,7 +210,6 @@ public partial class RadialMenuWindow : Window
 
         if (!hasCurrentPetals)
         {
-            // Coming from a circular dial (no petals to tuck): swap immediately and fan out new petals.
             _isSwitchingMenu = false;
             applyNextState();
             RenderCurrentView();
@@ -244,6 +221,7 @@ public partial class RadialMenuWindow : Window
         }
 
         _isSwitchingMenu = true;
+        var tuckDist = _theme.Config.PetalTuckDistance;
         var tuckDuration = new Duration(TimeSpan.FromMilliseconds(75));
         var fadeDuration = new Duration(TimeSpan.FromMilliseconds(65));
 
@@ -255,8 +233,8 @@ public partial class RadialMenuWindow : Window
                 continue;
             }
 
-            var toX = -slot.UnitX * PetalTuckDistance;
-            var toY = -slot.UnitY * PetalTuckDistance;
+            var toX = -slot.UnitX * tuckDist;
+            var toY = -slot.UnitY * tuckDist;
 
             slot.Transform.BeginAnimation(
                 TranslateTransform.XProperty,
@@ -269,7 +247,6 @@ public partial class RadialMenuWindow : Window
                 new DoubleAnimation(0.0, fadeDuration) { EasingFunction = PetalTuckEase });
         }
 
-        // Single-shot timer fires reliably after the 75ms tuck finishes (immune to WPF clock freezing).
         var swapTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         swapTimer.Tick += (_, _) =>
         {
@@ -297,6 +274,7 @@ public partial class RadialMenuWindow : Window
             return;
         }
 
+        var tuckDist = _theme.Config.PetalTuckDistance;
         _centerContainer.Opacity = 0.0;
         _centerScale.ScaleX = 0.88;
         _centerScale.ScaleY = 0.88;
@@ -310,8 +288,8 @@ public partial class RadialMenuWindow : Window
             }
 
             slot.Container.Opacity = 0.0;
-            slot.Transform.X = -slot.UnitX * PetalTuckDistance;
-            slot.Transform.Y = -slot.UnitY * PetalTuckDistance;
+            slot.Transform.X = -slot.UnitX * tuckDist;
+            slot.Transform.Y = -slot.UnitY * tuckDist;
         }
     }
 
@@ -322,7 +300,9 @@ public partial class RadialMenuWindow : Window
             return;
         }
 
-        const double staggerMs = 14.0;
+        var tuckDist = _theme.Config.PetalTuckDistance;
+        var popDist = _theme.Config.SelectedPopOutDistance;
+        var staggerMs = Math.Max(0.0, _theme.Config.OpenStaggerMs - 2.0);
         var slideDuration = new Duration(TimeSpan.FromMilliseconds(85));
         var fadeDuration = new Duration(TimeSpan.FromMilliseconds(55));
 
@@ -335,9 +315,9 @@ public partial class RadialMenuWindow : Window
             }
 
             var delay = TimeSpan.FromMilliseconds(i * staggerMs);
-            var fromX = -slot.UnitX * PetalTuckDistance;
-            var fromY = -slot.UnitY * PetalTuckDistance;
-            var toOffset = i == _selectedIndex ? SelectedPopOutDistance : 0.0;
+            var fromX = -slot.UnitX * tuckDist;
+            var fromY = -slot.UnitY * tuckDist;
+            var toOffset = i == _selectedIndex ? popDist : 0.0;
             var toX = slot.UnitX * toOffset;
             var toY = slot.UnitY * toOffset;
 
@@ -364,10 +344,9 @@ public partial class RadialMenuWindow : Window
             return;
         }
 
-        // 1. Center circle fades and scales in smoothly first (85ms)
-        _centerContainer.Opacity = 0.0;
-        _centerScale.ScaleX = 0.88;
-        _centerScale.ScaleY = 0.88;
+        var tuckDist = _theme.Config.PetalTuckDistance;
+        var popDist = _theme.Config.SelectedPopOutDistance;
+        var staggerMs = _theme.Config.OpenStaggerMs;
 
         var centerDuration = new Duration(TimeSpan.FromMilliseconds(85));
         _centerContainer.BeginAnimation(
@@ -380,9 +359,7 @@ public partial class RadialMenuWindow : Window
             ScaleTransform.ScaleYProperty,
             new DoubleAnimation(0.88, 1.0, centerDuration) { EasingFunction = PetalSlideEase });
 
-        // 2. Petals 1 -> 8 emerge in quick clockwise succession from tucked inward positions
         const double baseDelayMs = 32.0;
-        const double staggerMs = 16.0;
         var slideDuration = new Duration(TimeSpan.FromMilliseconds(95));
         var fadeDuration = new Duration(TimeSpan.FromMilliseconds(65));
 
@@ -395,15 +372,11 @@ public partial class RadialMenuWindow : Window
             }
 
             var delay = TimeSpan.FromMilliseconds(baseDelayMs + (i * staggerMs));
-            var fromX = -slot.UnitX * PetalTuckDistance;
-            var fromY = -slot.UnitY * PetalTuckDistance;
-            var toOffset = i == _selectedIndex ? SelectedPopOutDistance : 0.0;
+            var fromX = -slot.UnitX * tuckDist;
+            var fromY = -slot.UnitY * tuckDist;
+            var toOffset = i == _selectedIndex ? popDist : 0.0;
             var toX = slot.UnitX * toOffset;
             var toY = slot.UnitY * toOffset;
-
-            slot.Container.Opacity = 0.0;
-            slot.Transform.X = fromX;
-            slot.Transform.Y = fromY;
 
             slot.Container.BeginAnimation(
                 OpacityProperty,
@@ -422,7 +395,6 @@ public partial class RadialMenuWindow : Window
         var hasPetals = _centerContainer != null && _centerScale != null && _petalSlots.Any(s => s != null);
         if (!hasPetals)
         {
-            // Dial or placing overlay: crisp 100ms fade out
             var fade = new DoubleAnimation(1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(100)))
             {
                 EasingFunction = PetalTuckEase
@@ -432,8 +404,8 @@ public partial class RadialMenuWindow : Window
             return;
         }
 
-        // 1. Petals 8 -> 1 tuck back inward in reverse order
-        const double staggerMs = 14.0;
+        var tuckDist = _theme.Config.PetalTuckDistance;
+        var staggerMs = _theme.Config.CloseStaggerMs;
         var tuckDuration = new Duration(TimeSpan.FromMilliseconds(80));
         var fadeDuration = new Duration(TimeSpan.FromMilliseconds(70));
 
@@ -447,8 +419,8 @@ public partial class RadialMenuWindow : Window
 
             var reverseOrder = (PetalCount - 1) - i;
             var delay = TimeSpan.FromMilliseconds(reverseOrder * staggerMs);
-            var toX = -slot.UnitX * PetalTuckDistance;
-            var toY = -slot.UnitY * PetalTuckDistance;
+            var toX = -slot.UnitX * tuckDist;
+            var toY = -slot.UnitY * tuckDist;
 
             slot.Transform.BeginAnimation(
                 TranslateTransform.XProperty,
@@ -461,8 +433,7 @@ public partial class RadialMenuWindow : Window
                 new DoubleAnimation(0.0, fadeDuration) { BeginTime = delay, EasingFunction = PetalTuckEase });
         }
 
-        // 2. Center circle fades & shrinks gently right as the last petals tuck in
-        var centerDelay = TimeSpan.FromMilliseconds(110);
+        var centerDelay = TimeSpan.FromMilliseconds(Math.Max(60.0, (PetalCount - 1) * staggerMs + 12.0));
         var centerDuration = new Duration(TimeSpan.FromMilliseconds(75));
 
         var centerFade = new DoubleAnimation(0.0, centerDuration)
@@ -489,6 +460,7 @@ public partial class RadialMenuWindow : Window
         }
 
         _isClosing = false;
+        _isSwitchingMenu = false;
         Hide();
         MenuCanvas.BeginAnimation(OpacityProperty, null);
         MenuCanvas.Opacity = 1.0;
@@ -574,12 +546,10 @@ public partial class RadialMenuWindow : Window
 
         if (pageFlipped)
         {
-            // Page content changed: rebuild petals for the new page and pop out the selected petal.
             RenderCurrentView(animateSelection: true);
         }
         else
         {
-            // Same view: animate selection smoothly without rebuilding the visual tree.
             UpdatePetalSelectionVisuals(animate: true);
         }
     }
@@ -1142,6 +1112,8 @@ public partial class RadialMenuWindow : Window
     private void UpdatePetalSelectionVisuals(bool animate)
     {
         var allowMotion = animate && SystemParameters.ClientAreaAnimation;
+        var popDist = _theme.Config.SelectedPopOutDistance;
+        var slideDuration = new Duration(TimeSpan.FromMilliseconds(_theme.Config.SlideDurationMs));
 
         for (var i = 0; i < PetalCount; i++)
         {
@@ -1154,15 +1126,28 @@ public partial class RadialMenuWindow : Window
             var isSelected = i == _selectedIndex;
             var (fill, stroke, fg, thickness) = ResolvePetalPalette(i, isSelected, slot.IsEmpty);
 
-            slot.SectorPath.Fill = fill;
-            slot.SectorPath.Stroke = stroke;
-            slot.SectorPath.StrokeThickness = thickness;
-            System.Windows.Controls.Panel.SetZIndex(slot.Container, isSelected ? 2 : 0);
+            var customPetal = _theme.GetCustomPetalImage(i, isSelected, out var shouldRotate);
+            if (customPetal != null)
+            {
+                slot.SectorPath.Visibility = Visibility.Collapsed;
+                slot.CustomPetalImage.Source = customPetal;
+                slot.CustomPetalImage.Opacity = slot.IsEmpty && !isSelected ? 0.45 : 1.0;
+                slot.CustomPetalImage.Visibility = Visibility.Visible;
+                slot.CustomPetalRotate.Angle = shouldRotate ? (slot.MidAngleDegrees + 90.0) : 0.0;
+            }
+            else
+            {
+                slot.CustomPetalImage.Visibility = Visibility.Collapsed;
+                slot.SectorPath.Visibility = Visibility.Visible;
+                slot.SectorPath.Fill = fill;
+                slot.SectorPath.Stroke = stroke;
+                slot.SectorPath.StrokeThickness = thickness;
+            }
 
+            System.Windows.Controls.Panel.SetZIndex(slot.Container, isSelected ? 2 : 0);
             slot.ApplyStyle?.Invoke(isSelected, fg);
 
-            // Only pop out interactive/active petals (or any selected petal smoothly).
-            var targetOffset = isSelected ? SelectedPopOutDistance : 0.0;
+            var targetOffset = isSelected ? popDist : 0.0;
             var targetX = slot.UnitX * targetOffset;
             var targetY = slot.UnitY * targetOffset;
 
@@ -1172,10 +1157,10 @@ public partial class RadialMenuWindow : Window
                 slot.Container.Opacity = 1.0;
                 slot.Transform.BeginAnimation(
                     TranslateTransform.XProperty,
-                    new DoubleAnimation(targetX, PetalSlideDuration) { EasingFunction = PetalSlideEase });
+                    new DoubleAnimation(targetX, slideDuration) { EasingFunction = PetalSlideEase });
                 slot.Transform.BeginAnimation(
                     TranslateTransform.YProperty,
-                    new DoubleAnimation(targetY, PetalSlideDuration) { EasingFunction = PetalSlideEase });
+                    new DoubleAnimation(targetY, slideDuration) { EasingFunction = PetalSlideEase });
             }
             else
             {
@@ -1192,34 +1177,37 @@ public partial class RadialMenuWindow : Window
     private (SolidColorBrush Fill, SolidColorBrush Stroke, SolidColorBrush Foreground, double Thickness)
         ResolvePetalPalette(int index, bool isSelected, bool isEmpty)
     {
+        var activeThickness = _theme.Config.ActiveBorderThickness;
+        var normalThickness = _theme.Config.BorderThickness;
+
         if (_mode == MenuViewMode.MixerApps && index == BackPetalIndex && _backArmed)
         {
-            return (ArmedBackBrush, ActiveBorderBrush, TextBrush, 2.0);
+            return (_theme.DangerBrush, _theme.ActiveBorderBrush, _theme.TextBrush, activeThickness);
         }
 
         if (_mode == MenuViewMode.PinPositionPicker && !_isPlacingPinned && isSelected)
         {
             if (index == 0)
             {
-                return (ConfirmGreenBrush, ActiveBorderBrush, ActiveTextBrush, 2.0);
+                return (_theme.ConfirmBrush, _theme.ActiveBorderBrush, _theme.ActiveTextBrush, activeThickness);
             }
             if (index == 1)
             {
-                return (ArmedBackBrush, ActiveBorderBrush, TextBrush, 2.0);
+                return (_theme.DangerBrush, _theme.ActiveBorderBrush, _theme.TextBrush, activeThickness);
             }
         }
 
         if (isSelected)
         {
-            return (ActiveSurfaceBrush, ActiveBorderBrush, ActiveTextBrush, 2.0);
+            return (_theme.ActiveSurfaceBrush, _theme.ActiveBorderBrush, _theme.ActiveTextBrush, activeThickness);
         }
 
         if (isEmpty)
         {
-            return (DimSurfaceBrush, DimBorderBrush, MutedTextBrush, 1.25);
+            return (_theme.DimSurfaceBrush, _theme.DimBorderBrush, _theme.MutedTextBrush, Math.Max(0.75, normalThickness - 0.25));
         }
 
-        return (SurfaceBrush, BorderBrushColor, TextBrush, 1.5);
+        return (_theme.SurfaceBrush, _theme.BorderBrush, _theme.TextBrush, normalThickness);
     }
 
     private void UpdateCenterText()
@@ -1352,8 +1340,9 @@ public partial class RadialMenuWindow : Window
         bool isEmpty,
         out System.Windows.Point contentCenter)
     {
+        var cfg = _theme.Config;
         var sectorAngle = 360.0 / PetalCount;
-        var sweepAngle = sectorAngle - PetalGapDegrees;
+        var sweepAngle = sectorAngle - cfg.PetalGapDegrees;
         var midAngle = -90.0 + (index * sectorAngle);
         var startAngle = midAngle - (sweepAngle / 2.0);
         var endAngle = midAngle + (sweepAngle / 2.0);
@@ -1372,17 +1361,51 @@ public partial class RadialMenuWindow : Window
             IsHitTestVisible = false
         };
 
-        var sectorPath = CreatePetalPath(startAngle, endAngle, SurfaceBrush, BorderBrushColor, 1.5);
+        var sectorPath = new Path
+        {
+            Data = RadialGeometry.CreateAnnularSector(
+                Center,
+                cfg.PetalInnerRadius,
+                cfg.PetalOuterRadius,
+                startAngle,
+                endAngle),
+            Fill = _theme.SurfaceBrush,
+            Stroke = _theme.BorderBrush,
+            StrokeThickness = cfg.BorderThickness,
+            StrokeLineJoin = PenLineJoin.Round,
+            IsHitTestVisible = false
+        };
         container.Children.Add(sectorPath);
+
+        // Optional custom drawn petal artwork layer (rotated around wheel center if shared petal.png)
+        var customRotate = new RotateTransform(0.0, Center, Center);
+        var customImage = new System.Windows.Controls.Image
+        {
+            Width = CanvasSize,
+            Height = CanvasSize,
+            Stretch = Stretch.Uniform,
+            RenderTransform = customRotate,
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false
+        };
+        RenderOptions.SetBitmapScalingMode(customImage, BitmapScalingMode.HighQuality);
+        container.Children.Add(customImage);
+
         MenuCanvas.Children.Add(container);
 
-        contentCenter = PolarToCartesian((PetalInnerRadius + PetalOuterRadius) / 2.0, midAngle);
+        contentCenter = RadialGeometry.PolarToCartesian(
+            Center,
+            (cfg.PetalInnerRadius + cfg.PetalOuterRadius) / 2.0,
+            midAngle);
 
         var slot = new PetalVisualSlot
         {
             Container = container,
             Transform = transform,
             SectorPath = sectorPath,
+            CustomPetalImage = customImage,
+            CustomPetalRotate = customRotate,
+            MidAngleDegrees = midAngle,
             UnitX = unitX,
             UnitY = unitY,
             IsEmpty = isEmpty
@@ -1406,6 +1429,9 @@ public partial class RadialMenuWindow : Window
             Container = slot.Container,
             Transform = slot.Transform,
             SectorPath = slot.SectorPath,
+            CustomPetalImage = slot.CustomPetalImage,
+            CustomPetalRotate = slot.CustomPetalRotate,
+            MidAngleDegrees = slot.MidAngleDegrees,
             UnitX = slot.UnitX,
             UnitY = slot.UnitY,
             IsEmpty = slot.IsEmpty,
@@ -1422,31 +1448,33 @@ public partial class RadialMenuWindow : Window
             {
                 if (index == 0)
                 {
-                    var host = new ContentControl { IsHitTestVisible = false };
-                    PlaceCenteredIn(container, host, center, 24.0, 24.0);
-                    registerStyle((_, fg) => host.Content = CreateSpeakerIcon(fg, 24.0));
+                    AttachIconSlot(container, center, "mixer", 24.0, registerStyle);
                 }
                 else if (index == ExitDoorPetalIndex)
                 {
-                    var host = new ContentControl { IsHitTestVisible = false };
-                    PlaceCenteredIn(container, host, center, 22.0, 22.0);
-                    registerStyle((_, fg) => host.Content = CreateExitDoorIcon(fg, 22.0));
+                    AttachIconSlot(container, center, "exit", 22.0, registerStyle);
                 }
                 else if (index == SettingsPetalIndex)
                 {
-                    var host = new ContentControl { IsHitTestVisible = false };
-                    PlaceCenteredIn(container, host, center, 22.0, 22.0);
-                    registerStyle((_, fg) => host.Content = CreateGearIcon(fg, 22.0));
+                    AttachIconSlot(container, center, "settings", 22.0, registerStyle);
                 }
                 else
                 {
-                    var label = CreateCenteredText((index + 1).ToString(), TextBrush, 14, FontWeights.SemiBold, 28);
-                    PlaceCenteredIn(container, label, center, 28, 20);
-                    registerStyle((isSelected, fg) =>
+                    var customSlotKey = $"petal_{index + 1}";
+                    if (_icons.HasCustomImage(customSlotKey))
                     {
-                        label.Foreground = fg;
-                        label.FontWeight = isSelected ? FontWeights.Bold : FontWeights.SemiBold;
-                    });
+                        AttachIconSlot(container, center, customSlotKey, 22.0, registerStyle);
+                    }
+                    else
+                    {
+                        var label = CreateCenteredText((index + 1).ToString(), _theme.TextBrush, 14, FontWeights.SemiBold, 28);
+                        PlaceCenteredIn(container, label, center, 28, 20);
+                        registerStyle((isSelected, fg) =>
+                        {
+                            label.Foreground = fg;
+                            label.FontWeight = isSelected ? FontWeights.Bold : FontWeights.SemiBold;
+                        });
+                    }
                 }
             });
         }
@@ -1472,7 +1500,7 @@ public partial class RadialMenuWindow : Window
                 {
                     var arrowBlock = new TextBlock
                     {
-                        FontFamily = UiFont,
+                        FontFamily = _theme.UiFont,
                         FontSize = 15,
                         FontWeight = FontWeights.Bold,
                         TextAlignment = TextAlignment.Center,
@@ -1481,7 +1509,7 @@ public partial class RadialMenuWindow : Window
                     var pageBlock = new TextBlock
                     {
                         Text = $"{_currentPage + 1}/{totalPages}",
-                        FontFamily = UiFont,
+                        FontFamily = _theme.UiFont,
                         FontSize = 10,
                         FontWeight = FontWeights.SemiBold,
                         TextAlignment = TextAlignment.Center
@@ -1506,29 +1534,25 @@ public partial class RadialMenuWindow : Window
                 }
                 else if (isBackPetal)
                 {
-                    var arrowBlock = new TextBlock
+                    var iconHost = new ContentControl
                     {
-                        Text = "↩",
-                        FontFamily = SymbolFont,
-                        FontSize = 16,
-                        FontWeight = FontWeights.Bold,
-                        TextAlignment = TextAlignment.Center,
-                        LineHeight = 17
+                        HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                        IsHitTestVisible = false
                     };
                     var hintBlock = new TextBlock
                     {
-                        FontFamily = UiFont,
+                        FontFamily = _theme.UiFont,
                         FontSize = 10,
                         FontWeight = FontWeights.Bold,
                         TextAlignment = TextAlignment.Center
                     };
 
-                    var panel = CreateCenteredStack(arrowBlock, hintBlock);
+                    var panel = CreateCenteredStack(iconHost, hintBlock);
                     PlaceCenteredIn(container, panel, center, 40, 34);
 
                     registerStyle((_, fg) =>
                     {
-                        arrowBlock.Foreground = fg;
+                        iconHost.Content = _icons.GetIcon("back", fg, 18.0);
                         hintBlock.Text = _backArmed ? "×2!" : "×2";
                         hintBlock.Foreground = fg;
                     });
@@ -1544,7 +1568,7 @@ public partial class RadialMenuWindow : Window
                     var volBlock = new TextBlock
                     {
                         Text = app.IsMuted ? "MUTE" : $"{(int)Math.Round(app.Volume * 100)}%",
-                        FontFamily = UiFont,
+                        FontFamily = _theme.UiFont,
                         FontSize = 10,
                         TextAlignment = TextAlignment.Center
                     };
@@ -1569,7 +1593,7 @@ public partial class RadialMenuWindow : Window
                         {
                             if (app.IsSystemSounds)
                             {
-                                iconHost.Content = CreateSpeakerIcon(fg, 20.0);
+                                iconHost.Content = _icons.GetIcon("mixer", fg, 20.0);
                             }
                             else
                             {
@@ -1580,7 +1604,7 @@ public partial class RadialMenuWindow : Window
                                 {
                                     Text = initials,
                                     Foreground = fg,
-                                    FontFamily = UiFont,
+                                    FontFamily = _theme.UiFont,
                                     FontSize = 13,
                                     FontWeight = FontWeights.Bold,
                                     TextAlignment = TextAlignment.Center
@@ -1598,7 +1622,7 @@ public partial class RadialMenuWindow : Window
                     {
                         Width = 5,
                         Height = 5,
-                        Fill = DimBorderBrush,
+                        Fill = _theme.DimBorderBrush,
                         IsHitTestVisible = false
                     };
                     PlaceCenteredIn(container, dot, center, 5, 5);
@@ -1614,37 +1638,25 @@ public partial class RadialMenuWindow : Window
         for (var i = 0; i < PetalCount; i++)
         {
             var index = i;
-            var isPosition = index == 0;
-            var isAutostart = index == 1;
-            var isVolumeStep = index == 2;
-            var isBack = index == BackPetalIndex;
-            var isEmpty = !isPosition && !isAutostart && !isVolumeStep && !isBack;
+            var iconName = index switch
+            {
+                0 => "pin",
+                1 => "power",
+                2 => "step",
+                BackPetalIndex => "back",
+                _ => null
+            };
+            var isEmpty = iconName == null;
 
             AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
             {
-                if (isPosition || isAutostart || isVolumeStep)
+                if (iconName != null)
                 {
-                    var host = new ContentControl { IsHitTestVisible = false };
-                    PlaceCenteredIn(container, host, center, 22.0, 22.0);
-                    registerStyle((_, fg) =>
-                    {
-                        host.Content = isPosition
-                            ? CreatePinIcon(fg, 22.0)
-                            : isAutostart
-                                ? CreatePowerIcon(fg, 22.0)
-                                : CreateStepDialIcon(fg, 22.0);
-                    });
-                }
-                else if (isBack)
-                {
-                    var backLabel = CreateCenteredText("↩", TextBrush, 17, FontWeights.Bold, 28);
-                    backLabel.FontFamily = SymbolFont;
-                    PlaceCenteredIn(container, backLabel, center, 28, 22);
-                    registerStyle((_, fg) => backLabel.Foreground = fg);
+                    AttachIconSlot(container, center, iconName, 22.0, registerStyle);
                 }
                 else
                 {
-                    var dot = new Ellipse { Width = 5, Height = 5, Fill = DimBorderBrush, IsHitTestVisible = false };
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
                     PlaceCenteredIn(container, dot, center, 5, 5);
                 }
             });
@@ -1658,32 +1670,24 @@ public partial class RadialMenuWindow : Window
         for (var i = 0; i < PetalCount; i++)
         {
             var index = i;
-            var isPin = index == 0;
-            var isCursor = index == 1;
-            var isBack = index == BackPetalIndex;
-            var isEmpty = !isPin && !isCursor && !isBack;
+            var iconName = index switch
+            {
+                0 => "pin",
+                1 => "cursor",
+                BackPetalIndex => "back",
+                _ => null
+            };
+            var isEmpty = iconName == null;
 
             AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
             {
-                if (isPin || isCursor)
+                if (iconName != null)
                 {
-                    var host = new ContentControl { IsHitTestVisible = false };
-                    PlaceCenteredIn(container, host, center, 22.0, 22.0);
-                    registerStyle((_, fg) =>
-                    {
-                        host.Content = isPin ? CreatePinIcon(fg, 22.0) : CreateCursorIcon(fg, 22.0);
-                    });
-                }
-                else if (isBack)
-                {
-                    var backLabel = CreateCenteredText("↩", TextBrush, 17, FontWeights.Bold, 28);
-                    backLabel.FontFamily = SymbolFont;
-                    PlaceCenteredIn(container, backLabel, center, 28, 22);
-                    registerStyle((_, fg) => backLabel.Foreground = fg);
+                    AttachIconSlot(container, center, iconName, 22.0, registerStyle);
                 }
                 else
                 {
-                    var dot = new Ellipse { Width = 5, Height = 5, Fill = DimBorderBrush, IsHitTestVisible = false };
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
                     PlaceCenteredIn(container, dot, center, 5, 5);
                 }
             });
@@ -1697,32 +1701,24 @@ public partial class RadialMenuWindow : Window
         for (var i = 0; i < PetalCount; i++)
         {
             var index = i;
-            var isToggle = index == 0;
-            var isAdmin = index == 1;
-            var isBack = index == BackPetalIndex;
-            var isEmpty = !isToggle && !isAdmin && !isBack;
+            var iconName = index switch
+            {
+                0 => "power",
+                1 => "shield",
+                BackPetalIndex => "back",
+                _ => null
+            };
+            var isEmpty = iconName == null;
 
             AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
             {
-                if (isToggle || isAdmin)
+                if (iconName != null)
                 {
-                    var host = new ContentControl { IsHitTestVisible = false };
-                    PlaceCenteredIn(container, host, center, 22.0, 22.0);
-                    registerStyle((_, fg) =>
-                    {
-                        host.Content = isToggle ? CreatePowerIcon(fg, 22.0) : CreateShieldIcon(fg, 22.0);
-                    });
-                }
-                else if (isBack)
-                {
-                    var backLabel = CreateCenteredText("↩", TextBrush, 17, FontWeights.Bold, 28);
-                    backLabel.FontFamily = SymbolFont;
-                    PlaceCenteredIn(container, backLabel, center, 28, 22);
-                    registerStyle((_, fg) => backLabel.Foreground = fg);
+                    AttachIconSlot(container, center, iconName, 22.0, registerStyle);
                 }
                 else
                 {
-                    var dot = new Ellipse { Width = 5, Height = 5, Fill = DimBorderBrush, IsHitTestVisible = false };
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
                     PlaceCenteredIn(container, dot, center, 5, 5);
                 }
             });
@@ -1733,26 +1729,28 @@ public partial class RadialMenuWindow : Window
 
     private void RenderPinPlacingOverlay()
     {
+        var outerR = _theme.Config.PetalOuterRadius;
+
         var footprint = new Ellipse
         {
-            Width = PetalOuterRadius * 2.0,
-            Height = PetalOuterRadius * 2.0,
-            Fill = DimSurfaceBrush,
-            Stroke = ActiveSurfaceBrush,
+            Width = outerR * 2.0,
+            Height = outerR * 2.0,
+            Fill = _theme.DimSurfaceBrush,
+            Stroke = _theme.ActiveSurfaceBrush,
             StrokeThickness = 2.0,
             StrokeDashArray = new DoubleCollection { 5, 4 },
             IsHitTestVisible = false
         };
-        Canvas.SetLeft(footprint, Center - PetalOuterRadius);
-        Canvas.SetTop(footprint, Center - PetalOuterRadius);
+        Canvas.SetLeft(footprint, Center - outerR);
+        Canvas.SetTop(footprint, Center - outerR);
         MenuCanvas.Children.Add(footprint);
 
         var innerDisc = new Ellipse
         {
             Width = 152,
             Height = 152,
-            Fill = SurfaceBrush,
-            Stroke = BorderBrushColor,
+            Fill = _theme.SurfaceBrush,
+            Stroke = _theme.BorderBrush,
             StrokeThickness = 2.0,
             IsHitTestVisible = false
         };
@@ -1776,7 +1774,7 @@ public partial class RadialMenuWindow : Window
             VerticalAlignment = System.Windows.VerticalAlignment.Center
         };
 
-        var pinIcon = CreatePinIcon(ActiveSurfaceBrush, 22.0);
+        var pinIcon = _icons.GetIcon("pin", _theme.ActiveSurfaceBrush, 22.0);
         pinIcon.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
         pinIcon.Margin = new Thickness(0, 0, 0, 6);
         stack.Children.Add(pinIcon);
@@ -1784,8 +1782,8 @@ public partial class RadialMenuWindow : Window
         stack.Children.Add(new TextBlock
         {
             Text = "Двигай мышкой",
-            Foreground = TextBrush,
-            FontFamily = UiFont,
+            Foreground = _theme.TextBrush,
+            FontFamily = _theme.UiFont,
             FontSize = 13,
             FontWeight = FontWeights.Bold,
             TextAlignment = TextAlignment.Center,
@@ -1795,8 +1793,8 @@ public partial class RadialMenuWindow : Window
         stack.Children.Add(new TextBlock
         {
             Text = "Панель следует\nза курсором",
-            Foreground = MutedTextBrush,
-            FontFamily = UiFont,
+            Foreground = _theme.MutedTextBrush,
+            FontFamily = _theme.UiFont,
             FontSize = 10.5,
             TextAlignment = TextAlignment.Center,
             Margin = new Thickness(0, 3, 0, 6)
@@ -1805,8 +1803,8 @@ public partial class RadialMenuWindow : Window
         stack.Children.Add(new TextBlock
         {
             Text = "Нажми крутилку",
-            Foreground = ActiveSurfaceBrush,
-            FontFamily = UiFont,
+            Foreground = _theme.ActiveSurfaceBrush,
+            FontFamily = _theme.UiFont,
             FontSize = 10.5,
             FontWeight = FontWeights.Bold,
             TextAlignment = TextAlignment.Center
@@ -1821,21 +1819,19 @@ public partial class RadialMenuWindow : Window
         for (var i = 0; i < PetalCount; i++)
         {
             var index = i;
-            var isConfirm = index == 0;
-            var isCancel = index == 1;
-            var isEmpty = !isConfirm && !isCancel;
+            var iconName = index switch
+            {
+                0 => "check",
+                1 => "cross",
+                _ => null
+            };
+            var isEmpty = iconName == null;
 
             AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
             {
-                if (isConfirm || isCancel)
+                if (iconName != null)
                 {
-                    var host = new ContentControl { IsHitTestVisible = false };
-                    var iconSize = isConfirm ? 22.0 : 20.0;
-                    PlaceCenteredIn(container, host, center, iconSize, iconSize);
-                    registerStyle((_, fg) =>
-                    {
-                        host.Content = isConfirm ? CreateCheckIcon(fg, iconSize) : CreateCrossIcon(fg, iconSize);
-                    });
+                    AttachIconSlot(container, center, iconName, index == 0 ? 22.0 : 20.0, registerStyle);
                 }
             });
         }
@@ -1863,7 +1859,7 @@ public partial class RadialMenuWindow : Window
                 Height = 24,
                 HorizontalAlignment = System.Windows.HorizontalAlignment.Center
             }
-            : CreateSpeakerIcon(TextBrush, 22.0);
+            : _icons.GetIcon("mixer", _theme.TextBrush, 22.0);
 
         RenderDialCenteredContent(
             topIcon,
@@ -1877,7 +1873,7 @@ public partial class RadialMenuWindow : Window
         RenderCircularDialFrame(step);
 
         RenderDialCenteredContent(
-            CreateStepDialIcon(TextBrush, 22.0),
+            _icons.GetIcon("step", _theme.TextBrush, 22.0),
             $"±{step}%",
             "Шаг звука");
     }
@@ -1888,8 +1884,8 @@ public partial class RadialMenuWindow : Window
         {
             Width = DialOuterRadius * 2.0,
             Height = DialOuterRadius * 2.0,
-            Fill = SurfaceBrush,
-            Stroke = BorderBrushColor,
+            Fill = _theme.SurfaceBrush,
+            Stroke = _theme.BorderBrush,
             StrokeThickness = 2.0,
             IsHitTestVisible = false
         };
@@ -1905,7 +1901,7 @@ public partial class RadialMenuWindow : Window
             Width = ringEllipseSize,
             Height = ringEllipseSize,
             Fill = System.Windows.Media.Brushes.Transparent,
-            Stroke = DialTrackBrush,
+            Stroke = _theme.DialTrackBrush,
             StrokeThickness = DialRingThickness,
             IsHitTestVisible = false
         };
@@ -1920,7 +1916,7 @@ public partial class RadialMenuWindow : Window
                 Width = ringEllipseSize,
                 Height = ringEllipseSize,
                 Fill = System.Windows.Media.Brushes.Transparent,
-                Stroke = ActiveSurfaceBrush,
+                Stroke = _theme.ActiveSurfaceBrush,
                 StrokeThickness = DialRingThickness,
                 IsHitTestVisible = false
             };
@@ -1933,8 +1929,8 @@ public partial class RadialMenuWindow : Window
             var sweepDegrees = (percent / 100.0) * 360.0;
             var arcPath = new Path
             {
-                Data = CreateArcGeometry(DialRingRadius, -90.0, -90.0 + sweepDegrees),
-                Stroke = ActiveSurfaceBrush,
+                Data = RadialGeometry.CreateArc(Center, DialRingRadius, -90.0, -90.0 + sweepDegrees),
+                Stroke = _theme.ActiveSurfaceBrush,
                 StrokeThickness = DialRingThickness,
                 StrokeStartLineCap = PenLineCap.Flat,
                 StrokeEndLineCap = PenLineCap.Flat,
@@ -1970,12 +1966,12 @@ public partial class RadialMenuWindow : Window
         var valueBlock = new TextBlock
         {
             Text = primaryValue,
-            Foreground = TextBrush,
-            FontFamily = UiFont,
-            FontSize = 25,
+            Foreground = _theme.TextBrush,
+            FontFamily = _theme.UiFont,
+            FontSize = _theme.Config.DialValueFontSize,
             FontWeight = FontWeights.Bold,
             TextAlignment = TextAlignment.Center,
-            LineHeight = 27
+            LineHeight = _theme.Config.DialValueFontSize + 2
         };
         Typography.SetNumeralAlignment(valueBlock, FontNumeralAlignment.Tabular);
         stack.Children.Add(valueBlock);
@@ -1983,8 +1979,8 @@ public partial class RadialMenuWindow : Window
         stack.Children.Add(new TextBlock
         {
             Text = label,
-            Foreground = MutedTextBrush,
-            FontFamily = UiFont,
+            Foreground = _theme.MutedTextBrush,
+            FontFamily = _theme.UiFont,
             FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             TextAlignment = TextAlignment.Center,
@@ -1999,7 +1995,8 @@ public partial class RadialMenuWindow : Window
 
     private void BuildCenterCircle()
     {
-        var diameter = CenterCircleRadius * 2.0;
+        var centerR = _theme.Config.CenterCircleRadius;
+        var diameter = centerR * 2.0;
 
         _centerScale = new ScaleTransform(1.0, 1.0, Center, Center);
         _centerContainer = new Canvas
@@ -2012,28 +2009,45 @@ public partial class RadialMenuWindow : Window
         };
         System.Windows.Controls.Panel.SetZIndex(_centerContainer, 5);
 
-        var centerCircle = new Ellipse
+        if (_theme.CustomCenterImage != null)
         {
-            Width = diameter,
-            Height = diameter,
-            Fill = SurfaceBrush,
-            Stroke = BorderBrushColor,
-            StrokeThickness = 2.0,
-            IsHitTestVisible = false
-        };
-        Canvas.SetLeft(centerCircle, Center - CenterCircleRadius);
-        Canvas.SetTop(centerCircle, Center - CenterCircleRadius);
-        _centerContainer.Children.Add(centerCircle);
+            var customCenter = new System.Windows.Controls.Image
+            {
+                Source = _theme.CustomCenterImage,
+                Width = diameter,
+                Height = diameter,
+                Stretch = Stretch.Uniform,
+                IsHitTestVisible = false
+            };
+            RenderOptions.SetBitmapScalingMode(customCenter, BitmapScalingMode.HighQuality);
+            Canvas.SetLeft(customCenter, Center - centerR);
+            Canvas.SetTop(customCenter, Center - centerR);
+            _centerContainer.Children.Add(customCenter);
+        }
+        else
+        {
+            var centerCircle = new Ellipse
+            {
+                Width = diameter,
+                Height = diameter,
+                Fill = _theme.SurfaceBrush,
+                Stroke = _theme.BorderBrush,
+                StrokeThickness = _theme.Config.ActiveBorderThickness,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(centerCircle, Center - centerR);
+            Canvas.SetTop(centerCircle, Center - centerR);
+            _centerContainer.Children.Add(centerCircle);
+        }
 
-        // True horizontal & vertical centering inside the center circle, even when text wraps.
         var centerGrid = new Grid
         {
             Width = diameter,
             Height = diameter,
             IsHitTestVisible = false
         };
-        Canvas.SetLeft(centerGrid, Center - CenterCircleRadius);
-        Canvas.SetTop(centerGrid, Center - CenterCircleRadius);
+        Canvas.SetLeft(centerGrid, Center - centerR);
+        Canvas.SetTop(centerGrid, Center - centerR);
 
         var textMaxWidth = diameter - 14.0;
         var stack = new StackPanel
@@ -2046,22 +2060,22 @@ public partial class RadialMenuWindow : Window
 
         _centerTitleBlock = new TextBlock
         {
-            Foreground = TextBrush,
-            FontFamily = UiFont,
-            FontSize = 10.5,
+            Foreground = _theme.TextBrush,
+            FontFamily = _theme.UiFont,
+            FontSize = _theme.Config.CenterTitleFontSize,
             FontWeight = FontWeights.SemiBold,
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
-            LineHeight = 12.5,
+            LineHeight = _theme.Config.CenterTitleFontSize + 2.0,
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             MaxWidth = textMaxWidth
         };
 
         _centerSubtitleBlock = new TextBlock
         {
-            Foreground = ActiveSurfaceBrush,
-            FontFamily = UiFont,
-            FontSize = 10,
+            Foreground = _theme.ActiveSurfaceBrush,
+            FontFamily = _theme.UiFont,
+            FontSize = _theme.Config.CenterSubtitleFontSize,
             FontWeight = FontWeights.Bold,
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
@@ -2075,6 +2089,23 @@ public partial class RadialMenuWindow : Window
         centerGrid.Children.Add(stack);
         _centerContainer.Children.Add(centerGrid);
         MenuCanvas.Children.Add(_centerContainer);
+    }
+
+    private void AttachIconSlot(
+        Canvas container,
+        System.Windows.Point center,
+        string iconName,
+        double size,
+        Action<Action<bool, SolidColorBrush>> registerStyle)
+    {
+        var host = new ContentControl
+        {
+            HorizontalContentAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalContentAlignment = System.Windows.VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+        PlaceCenteredIn(container, host, center, size, size);
+        registerStyle((_, fg) => host.Content = _icons.GetIcon(iconName, fg, size));
     }
 
     private static StackPanel CreateCenteredStack(params UIElement[] children)
@@ -2093,299 +2124,7 @@ public partial class RadialMenuWindow : Window
         return panel;
     }
 
-    private static Path CreatePetalPath(
-        double startAngle,
-        double endAngle,
-        SolidColorBrush fill,
-        SolidColorBrush stroke,
-        double strokeThickness)
-    {
-        return new Path
-        {
-            Data = CreateAnnularSectorGeometry(PetalInnerRadius, PetalOuterRadius, startAngle, endAngle),
-            Fill = fill,
-            Stroke = stroke,
-            StrokeThickness = strokeThickness,
-            StrokeLineJoin = PenLineJoin.Round,
-            IsHitTestVisible = false
-        };
-    }
-
-    private static Viewbox CreateSpeakerIcon(SolidColorBrush brush, double size)
-    {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        var body = new Path
-        {
-            Data = Geometry.Parse("M 3,9 L 7.5,9 L 13,4.5 L 13,19.5 L 7.5,15 L 3,15 Z"),
-            Fill = brush
-        };
-        canvas.Children.Add(body);
-
-        var wave1 = new Path
-        {
-            Data = Geometry.Parse("M 16,8.5 A 4.8,4.8 0 0 1 16,15.5"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        };
-        canvas.Children.Add(wave1);
-
-        var wave2 = new Path
-        {
-            Data = Geometry.Parse("M 18.8,6 A 8.2,8.2 0 0 1 18.8,18"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        };
-        canvas.Children.Add(wave2);
-
-        return WrapIcon(canvas, size);
-    }
-
-    private static Viewbox CreateExitDoorIcon(SolidColorBrush brush, double size)
-    {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        var frame = new Path
-        {
-            Data = Geometry.Parse("M 13,4 L 5,4 L 5,20 L 13,20"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        };
-        canvas.Children.Add(frame);
-
-        var arrowShaft = new Path
-        {
-            Data = Geometry.Parse("M 10,12 L 20,12"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        };
-        canvas.Children.Add(arrowShaft);
-
-        var arrowHead = new Path
-        {
-            Data = Geometry.Parse("M 16.5,8.5 L 20.2,12 L 16.5,15.5"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        };
-        canvas.Children.Add(arrowHead);
-
-        return WrapIcon(canvas, size);
-    }
-
-    private static Viewbox CreateGearIcon(SolidColorBrush brush, double size)
-    {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        const double toothW = 3.6;
-        const double toothH = 4.0;
-        const double toothTop = 1.8;
-        const double toothLeft = 12.0 - (toothW / 2.0);
-
-        for (var i = 0; i < 8; i++)
-        {
-            var angle = i * 45.0;
-            var tooth = new System.Windows.Shapes.Rectangle
-            {
-                Width = toothW,
-                Height = toothH,
-                RadiusX = 0.8,
-                RadiusY = 0.8,
-                Fill = brush
-            };
-            Canvas.SetLeft(tooth, toothLeft);
-            Canvas.SetTop(tooth, toothTop);
-            tooth.RenderTransform = new RotateTransform(angle, toothW / 2.0, 12.0 - toothTop);
-            canvas.Children.Add(tooth);
-        }
-
-        const double ringSize = 14.4;
-        var ring = new Ellipse
-        {
-            Width = ringSize,
-            Height = ringSize,
-            Fill = System.Windows.Media.Brushes.Transparent,
-            Stroke = brush,
-            StrokeThickness = 3.4
-        };
-        Canvas.SetLeft(ring, 12.0 - (ringSize / 2.0));
-        Canvas.SetTop(ring, 12.0 - (ringSize / 2.0));
-        canvas.Children.Add(ring);
-
-        return WrapIcon(canvas, size);
-    }
-
-    private static Viewbox CreatePinIcon(SolidColorBrush brush, double size)
-    {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        var pin = new Path
-        {
-            Data = Geometry.Parse("M 12,3 C 8.1,3 5,6.1 5,10 C 5,15.2 12,21 12,21 C 12,21 19,15.2 19,10 C 19,6.1 15.9,3 12,3 Z"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeLineJoin = PenLineJoin.Round,
-            Fill = System.Windows.Media.Brushes.Transparent
-        };
-        canvas.Children.Add(pin);
-
-        var dot = new Ellipse { Width = 5.0, Height = 5.0, Fill = brush };
-        Canvas.SetLeft(dot, 9.5);
-        Canvas.SetTop(dot, 7.5);
-        canvas.Children.Add(dot);
-
-        return WrapIcon(canvas, size);
-    }
-
-    private static Viewbox CreateCursorIcon(SolidColorBrush brush, double size)
-    {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        var arrow = new Path
-        {
-            Data = Geometry.Parse("M 6,4 L 6,19 L 10.5,14.8 L 13.8,20.5 L 16.2,19.2 L 13,13.6 L 18.5,13.2 Z"),
-            Fill = brush
-        };
-        canvas.Children.Add(arrow);
-
-        return WrapIcon(canvas, size);
-    }
-
-    private static Viewbox CreateCheckIcon(SolidColorBrush brush, double size)
-    {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        var check = new Path
-        {
-            Data = Geometry.Parse("M 4.5,12.5 L 9.5,17.5 L 19.5,6.5"),
-            Stroke = brush,
-            StrokeThickness = 2.5,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        };
-        canvas.Children.Add(check);
-
-        return WrapIcon(canvas, size);
-    }
-
-    private static Viewbox CreateCrossIcon(SolidColorBrush brush, double size)
-    {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        var cross = new Path
-        {
-            Data = Geometry.Parse("M 6,6 L 18,18 M 18,6 L 6,18"),
-            Stroke = brush,
-            StrokeThickness = 2.4,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        };
-        canvas.Children.Add(cross);
-
-        return WrapIcon(canvas, size);
-    }
-
-    private static Viewbox CreatePowerIcon(SolidColorBrush brush, double size)
-    {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        var bar = new Path
-        {
-            Data = Geometry.Parse("M 12,3.5 L 12,11.5"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        };
-        canvas.Children.Add(bar);
-
-        var arc = new Path
-        {
-            Data = Geometry.Parse("M 16.6,6.4 A 7.2,7.2 0 1 1 7.4,6.4"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        };
-        canvas.Children.Add(arc);
-
-        return WrapIcon(canvas, size);
-    }
-
-    private static Viewbox CreateShieldIcon(SolidColorBrush brush, double size)
-    {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        var shield = new Path
-        {
-            Data = Geometry.Parse("M 12,3 L 19,6 L 19,12.2 C 19,16.4 15.9,19.6 12,21 C 8.1,19.6 5,16.4 5,12.2 L 5,6 Z"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeLineJoin = PenLineJoin.Round,
-            Fill = System.Windows.Media.Brushes.Transparent
-        };
-        canvas.Children.Add(shield);
-
-        var inner = new Path
-        {
-            Data = Geometry.Parse("M 9,12 L 11.2,14.2 L 15.5,9.8"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        };
-        canvas.Children.Add(inner);
-
-        return WrapIcon(canvas, size);
-    }
-
-    private static Viewbox CreateStepDialIcon(SolidColorBrush brush, double size)
-    {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        var bar1 = new System.Windows.Shapes.Rectangle { Width = 3.6, Height = 6.0, RadiusX = 1.0, RadiusY = 1.0, Fill = brush };
-        Canvas.SetLeft(bar1, 4.0);
-        Canvas.SetTop(bar1, 14.0);
-        canvas.Children.Add(bar1);
-
-        var bar2 = new System.Windows.Shapes.Rectangle { Width = 3.6, Height = 10.5, RadiusX = 1.0, RadiusY = 1.0, Fill = brush };
-        Canvas.SetLeft(bar2, 10.2);
-        Canvas.SetTop(bar2, 9.5);
-        canvas.Children.Add(bar2);
-
-        var bar3 = new System.Windows.Shapes.Rectangle { Width = 3.6, Height = 15.0, RadiusX = 1.0, RadiusY = 1.0, Fill = brush };
-        Canvas.SetLeft(bar3, 16.4);
-        Canvas.SetTop(bar3, 5.0);
-        canvas.Children.Add(bar3);
-
-        return WrapIcon(canvas, size);
-    }
-
-    private static Viewbox WrapIcon(Canvas canvas, double size)
-    {
-        return new Viewbox
-        {
-            Width = size,
-            Height = size,
-            Child = canvas,
-            IsHitTestVisible = false
-        };
-    }
-
-    private static TextBlock CreateCenteredText(
+    private TextBlock CreateCenteredText(
         string text,
         SolidColorBrush fg,
         double fontSize,
@@ -2396,7 +2135,7 @@ public partial class RadialMenuWindow : Window
         {
             Text = text,
             Foreground = fg,
-            FontFamily = UiFont,
+            FontFamily = _theme.UiFont,
             FontSize = fontSize,
             FontWeight = weight,
             IsHitTestVisible = false,
@@ -2420,78 +2159,6 @@ public partial class RadialMenuWindow : Window
         parent.Children.Add(element);
     }
 
-    private static Geometry CreateAnnularSectorGeometry(
-        double innerRadius,
-        double outerRadius,
-        double startAngleDeg,
-        double endAngleDeg)
-    {
-        var outerStart = PolarToCartesian(outerRadius, startAngleDeg);
-        var outerEnd = PolarToCartesian(outerRadius, endAngleDeg);
-        var innerEnd = PolarToCartesian(innerRadius, endAngleDeg);
-        var innerStart = PolarToCartesian(innerRadius, startAngleDeg);
-
-        var isLargeArc = (endAngleDeg - startAngleDeg) > 180.0;
-
-        var geometry = new StreamGeometry();
-        using (var ctx = geometry.Open())
-        {
-            ctx.BeginFigure(outerStart, isFilled: true, isClosed: true);
-            ctx.ArcTo(
-                outerEnd,
-                new System.Windows.Size(outerRadius, outerRadius),
-                0,
-                isLargeArc,
-                SweepDirection.Clockwise,
-                isStroked: true,
-                isSmoothJoin: false);
-            ctx.LineTo(innerEnd, isStroked: true, isSmoothJoin: false);
-            ctx.ArcTo(
-                innerStart,
-                new System.Windows.Size(innerRadius, innerRadius),
-                0,
-                isLargeArc,
-                SweepDirection.Counterclockwise,
-                isStroked: true,
-                isSmoothJoin: false);
-        }
-
-        geometry.Freeze();
-        return geometry;
-    }
-
-    private static Geometry CreateArcGeometry(double radius, double startAngleDeg, double endAngleDeg)
-    {
-        var start = PolarToCartesian(radius, startAngleDeg);
-        var end = PolarToCartesian(radius, endAngleDeg);
-        var isLargeArc = (endAngleDeg - startAngleDeg) > 180.0;
-
-        var geometry = new StreamGeometry();
-        using (var ctx = geometry.Open())
-        {
-            ctx.BeginFigure(start, isFilled: false, isClosed: false);
-            ctx.ArcTo(
-                end,
-                new System.Windows.Size(radius, radius),
-                0,
-                isLargeArc,
-                SweepDirection.Clockwise,
-                isStroked: true,
-                isSmoothJoin: false);
-        }
-
-        geometry.Freeze();
-        return geometry;
-    }
-
-    private static System.Windows.Point PolarToCartesian(double radius, double angleDeg)
-    {
-        var rad = angleDeg * Math.PI / 180.0;
-        return new System.Windows.Point(
-            Center + (radius * Math.Cos(rad)),
-            Center + (radius * Math.Sin(rad)));
-    }
-
     private static string Truncate(string value, int maxLen)
     {
         if (string.IsNullOrEmpty(value) || value.Length <= maxLen)
@@ -2500,12 +2167,5 @@ public partial class RadialMenuWindow : Window
         }
 
         return value.Substring(0, maxLen - 1) + "…";
-    }
-
-    private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(a, r, g, b));
-        brush.Freeze();
-        return brush;
     }
 }

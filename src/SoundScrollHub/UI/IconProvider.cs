@@ -1,0 +1,363 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
+namespace SoundScrollHub.UI;
+
+/// <summary>
+/// Resolves UI icons by checking %AppData%\SoundScrollHub\theme\icons\<name>.(png|jpg|bmp) first,
+/// and falling back to built-in crisp flat vector icons when no custom image is present.
+/// </summary>
+public sealed class IconProvider
+{
+    private readonly ThemeManager _theme;
+    private readonly Dictionary<string, ImageSource?> _customIconCache = new(StringComparer.OrdinalIgnoreCase);
+
+    public IconProvider(ThemeManager theme)
+    {
+        _theme = theme;
+        _theme.ThemeReloaded += ClearCache;
+    }
+
+    public void ClearCache()
+    {
+        _customIconCache.Clear();
+    }
+
+    public bool HasCustomImage(string iconName)
+    {
+        return ResolveCustomImage(iconName) != null;
+    }
+
+    public FrameworkElement GetIcon(string iconName, SolidColorBrush vectorBrush, double size)
+    {
+        var customImage = ResolveCustomImage(iconName);
+        if (customImage != null)
+        {
+            var img = new System.Windows.Controls.Image
+            {
+                Source = customImage,
+                Width = size,
+                Height = size,
+                Stretch = Stretch.Uniform,
+                IsHitTestVisible = false
+            };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            return img;
+        }
+
+        return iconName.ToLowerInvariant() switch
+        {
+            "mixer" => CreateSpeakerIcon(vectorBrush, size),
+            "exit" => CreateExitDoorIcon(vectorBrush, size),
+            "settings" => CreateGearIcon(vectorBrush, size),
+            "pin" => CreatePinIcon(vectorBrush, size),
+            "cursor" => CreateCursorIcon(vectorBrush, size),
+            "check" => CreateCheckIcon(vectorBrush, size),
+            "cross" => CreateCrossIcon(vectorBrush, size),
+            "power" => CreatePowerIcon(vectorBrush, size),
+            "shield" => CreateShieldIcon(vectorBrush, size),
+            "step" => CreateStepDialIcon(vectorBrush, size),
+            "back" => CreateBackSymbol(vectorBrush, size),
+            _ => CreateFallbackText(iconName, vectorBrush, size)
+        };
+    }
+
+    private ImageSource? ResolveCustomImage(string iconName)
+    {
+        if (_customIconCache.TryGetValue(iconName, out var cached))
+        {
+            return cached;
+        }
+
+        var path = _theme.FindAssetFile(_theme.IconsDirectory, iconName);
+        var loaded = path != null ? ThemeManager.LoadImageUnblocked(path) : null;
+        _customIconCache[iconName] = loaded;
+        return loaded;
+    }
+
+    private FrameworkElement CreateBackSymbol(SolidColorBrush brush, double size)
+    {
+        return new TextBlock
+        {
+            Text = "↩",
+            Foreground = brush,
+            FontFamily = _theme.SymbolFont,
+            FontSize = Math.Max(14, size * 0.78),
+            FontWeight = FontWeights.Bold,
+            TextAlignment = TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+    }
+
+    private FrameworkElement CreateFallbackText(string text, SolidColorBrush brush, double size)
+    {
+        return new TextBlock
+        {
+            Text = text,
+            Foreground = brush,
+            FontFamily = _theme.UiFont,
+            FontSize = Math.Max(12, size * 0.65),
+            FontWeight = FontWeights.SemiBold,
+            TextAlignment = TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+    }
+
+    private static Viewbox CreateSpeakerIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 3,9 L 7.5,9 L 13,4.5 L 13,19.5 L 7.5,15 L 3,15 Z"),
+            Fill = brush
+        });
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 16,8.5 A 4.8,4.8 0 0 1 16,15.5"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 18.8,6 A 8.2,8.2 0 0 1 18.8,18"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateExitDoorIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 13,4 L 5,4 L 5,20 L 13,20"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        });
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 10,12 L 20,12"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 16.5,8.5 L 20.2,12 L 16.5,15.5"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        });
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateGearIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        const double toothW = 3.6;
+        const double toothH = 4.0;
+        const double toothTop = 1.8;
+        const double toothLeft = 12.0 - (toothW / 2.0);
+
+        for (var i = 0; i < 8; i++)
+        {
+            var angle = i * 45.0;
+            var tooth = new System.Windows.Shapes.Rectangle
+            {
+                Width = toothW,
+                Height = toothH,
+                RadiusX = 0.8,
+                RadiusY = 0.8,
+                Fill = brush
+            };
+            Canvas.SetLeft(tooth, toothLeft);
+            Canvas.SetTop(tooth, toothTop);
+            tooth.RenderTransform = new RotateTransform(angle, toothW / 2.0, 12.0 - toothTop);
+            canvas.Children.Add(tooth);
+        }
+
+        const double ringSize = 14.4;
+        var ring = new Ellipse
+        {
+            Width = ringSize,
+            Height = ringSize,
+            Fill = System.Windows.Media.Brushes.Transparent,
+            Stroke = brush,
+            StrokeThickness = 3.4
+        };
+        Canvas.SetLeft(ring, 12.0 - (ringSize / 2.0));
+        Canvas.SetTop(ring, 12.0 - (ringSize / 2.0));
+        canvas.Children.Add(ring);
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreatePinIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 12,3 C 8.1,3 5,6.1 5,10 C 5,15.2 12,21 12,21 C 12,21 19,15.2 19,10 C 19,6.1 15.9,3 12,3 Z"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeLineJoin = PenLineJoin.Round,
+            Fill = System.Windows.Media.Brushes.Transparent
+        });
+
+        var dot = new Ellipse { Width = 5.0, Height = 5.0, Fill = brush };
+        Canvas.SetLeft(dot, 9.5);
+        Canvas.SetTop(dot, 7.5);
+        canvas.Children.Add(dot);
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateCursorIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 6,4 L 6,19 L 10.5,14.8 L 13.8,20.5 L 16.2,19.2 L 13,13.6 L 18.5,13.2 Z"),
+            Fill = brush
+        });
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateCheckIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 4.5,12.5 L 9.5,17.5 L 19.5,6.5"),
+            Stroke = brush,
+            StrokeThickness = 2.5,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        });
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateCrossIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 6,6 L 18,18 M 18,6 L 6,18"),
+            Stroke = brush,
+            StrokeThickness = 2.4,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreatePowerIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 12,3.5 L 12,11.5"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 16.6,6.4 A 7.2,7.2 0 1 1 7.4,6.4"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateShieldIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 12,3 L 19,6 L 19,12.2 C 19,16.4 15.9,19.6 12,21 C 8.1,19.6 5,16.4 5,12.2 L 5,6 Z"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeLineJoin = PenLineJoin.Round,
+            Fill = System.Windows.Media.Brushes.Transparent
+        });
+
+        canvas.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 9,12 L 11.2,14.2 L 15.5,9.8"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        });
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateStepDialIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        var bar1 = new System.Windows.Shapes.Rectangle { Width = 3.6, Height = 6.0, RadiusX = 1.0, RadiusY = 1.0, Fill = brush };
+        Canvas.SetLeft(bar1, 4.0);
+        Canvas.SetTop(bar1, 14.0);
+        canvas.Children.Add(bar1);
+
+        var bar2 = new System.Windows.Shapes.Rectangle { Width = 3.6, Height = 10.5, RadiusX = 1.0, RadiusY = 1.0, Fill = brush };
+        Canvas.SetLeft(bar2, 10.2);
+        Canvas.SetTop(bar2, 9.5);
+        canvas.Children.Add(bar2);
+
+        var bar3 = new System.Windows.Shapes.Rectangle { Width = 3.6, Height = 15.0, RadiusX = 1.0, RadiusY = 1.0, Fill = brush };
+        Canvas.SetLeft(bar3, 16.4);
+        Canvas.SetTop(bar3, 5.0);
+        canvas.Children.Add(bar3);
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox WrapIcon(Canvas canvas, double size)
+    {
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Child = canvas,
+            IsHitTestVisible = false
+        };
+    }
+}
