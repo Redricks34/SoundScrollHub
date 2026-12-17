@@ -50,8 +50,6 @@ public partial class RadialMenuWindow : Window
     }
 
     private const int PetalCount = 8; // Standard 8-petal radial layout
-    private const int ExitDoorPetalIndex = 4;   // Cell 5 (1-based) in MainMenu
-    private const int SettingsPetalIndex = 7;   // Cell 8 (1-based) in MainMenu
     private const int PageScrollPetalIndex = 4; // Cell 5 (1-based) when paging is active (>7 items)
     private const int BackPetalIndex = 5;       // Cell 6 (1-based) in submenus
 
@@ -69,7 +67,8 @@ public partial class RadialMenuWindow : Window
         new("step", "step", "Шаг звука"),
         new("themes", "theme", "Темы"),
         new("animations", "animation", "Анимации"),
-        new("trigger", "trigger", "Открытие")
+        new("trigger", "trigger", "Открытие"),
+        new("window", "window", "Окно Hub")
     };
 
     private const double CanvasSize = 280.0;
@@ -82,7 +81,7 @@ public partial class RadialMenuWindow : Window
     private static readonly IEasingFunction PetalSlideEase = new CubicEase { EasingMode = EasingMode.EaseOut };
     private static readonly IEasingFunction PetalTuckEase = new CubicEase { EasingMode = EasingMode.EaseIn };
 
-    private readonly SettingsService _settingsService = new();
+    private readonly SettingsService _settingsService;
     private readonly ThemeManager _theme;
     private readonly IconProvider _icons;
     private readonly WindowsAudioMixerService _mixerService = new();
@@ -128,8 +127,11 @@ public partial class RadialMenuWindow : Window
     private int _settingsPage;
 
     public ThemeManager Theme => _theme;
+    public IconProvider Icons => _icons;
     public OpenTriggerMode CurrentOpenTriggerMode => _settingsService.Current.OpenTriggerMode;
     public bool IsMenuOpen => IsVisible && !_isClosing;
+
+    public event Action? OpenConfigWindowRequested;
 
     private bool CanAnimateOpenClose =>
         _settingsService.Current.OpenCloseAnimationEnabled && SystemParameters.ClientAreaAnimation;
@@ -137,10 +139,13 @@ public partial class RadialMenuWindow : Window
     private bool CanAnimatePetalPop =>
         _settingsService.Current.PetalHoverPopAnimationEnabled && SystemParameters.ClientAreaAnimation;
 
-    public RadialMenuWindow()
+    public RadialMenuWindow(SettingsService settingsService)
     {
+        _settingsService = settingsService;
         _theme = new ThemeManager(_settingsService.Current.ActiveTheme);
         _icons = new IconProvider(_theme);
+        _settingsService.SettingsChanged += OnExternalSettingsChanged;
+
         InitializeComponent();
         SourceInitialized += (_, _) => Win32Helper.ApplyOverlayWindowStyles(this);
 
@@ -164,6 +169,50 @@ public partial class RadialMenuWindow : Window
     {
         _theme.Reload();
         RenderCurrentView();
+    }
+
+    private void OnExternalSettingsChanged()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!string.Equals(_theme.ActiveThemeName, _settingsService.Current.ActiveTheme, StringComparison.OrdinalIgnoreCase))
+            {
+                _theme.ApplyTheme(_settingsService.Current.ActiveTheme);
+            }
+
+            if (IsVisible && !_isClosing && !_isSwitchingMenu)
+            {
+                RenderCurrentView();
+            }
+        });
+    }
+
+    private string GetMainMenuSlotAction(int index)
+    {
+        var slots = _settingsService.Current.MainMenuSlots;
+        if (slots == null || index < 0 || index >= slots.Length)
+        {
+            return string.Empty;
+        }
+        return slots[index] ?? string.Empty;
+    }
+
+    private int FindMainMenuSlotIndex(string actionId)
+    {
+        var slots = _settingsService.Current.MainMenuSlots;
+        if (slots == null)
+        {
+            return 0;
+        }
+
+        for (var i = 0; i < slots.Length; i++)
+        {
+            if (string.Equals(slots[i], actionId, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+        return 0;
     }
 
     public void ShowAtCursor()
@@ -589,17 +638,25 @@ public partial class RadialMenuWindow : Window
         switch (_mode)
         {
             case MenuViewMode.MainMenu:
-                if (_selectedIndex == 0)
-                {
-                    EnterMixerAppsMode();
-                }
-                else if (_selectedIndex == SettingsPetalIndex)
-                {
-                    EnterSettingsMenu();
-                }
-                else if (_selectedIndex == ExitDoorPetalIndex || _selectedIndex < 0)
+                if (_selectedIndex < 0)
                 {
                     CloseMenu();
+                    break;
+                }
+
+                switch (GetMainMenuSlotAction(_selectedIndex))
+                {
+                    case "mixer":
+                        EnterMixerAppsMode();
+                        break;
+
+                    case "settings":
+                        EnterSettingsMenu();
+                        break;
+
+                    case "exit":
+                        CloseMenu();
+                        break;
                 }
                 break;
 
@@ -692,7 +749,7 @@ public partial class RadialMenuWindow : Window
                 TransitionToView(() =>
                 {
                     _mode = MenuViewMode.MainMenu;
-                    _selectedIndex = SettingsPetalIndex;
+                    _selectedIndex = FindMainMenuSlotIndex("settings");
                 });
                 break;
 
@@ -790,7 +847,7 @@ public partial class RadialMenuWindow : Window
                 TransitionToView(() =>
                 {
                     _mode = MenuViewMode.MainMenu;
-                    _selectedIndex = 0;
+                    _selectedIndex = FindMainMenuSlotIndex("mixer");
                     _pageDirection = PageScrollDirection.None;
                 });
             }
@@ -956,7 +1013,7 @@ public partial class RadialMenuWindow : Window
             TransitionToView(() =>
             {
                 _mode = MenuViewMode.MainMenu;
-                _selectedIndex = SettingsPetalIndex;
+                _selectedIndex = FindMainMenuSlotIndex("settings");
             });
             return;
         }
@@ -1017,6 +1074,11 @@ public partial class RadialMenuWindow : Window
                         _ => 0
                     };
                 });
+                break;
+
+            case "window":
+                CloseMenu();
+                OpenConfigWindowRequested?.Invoke();
                 break;
         }
     }
@@ -1500,11 +1562,11 @@ public partial class RadialMenuWindow : Window
         switch (_mode)
         {
             case MenuViewMode.MainMenu:
-                return _selectedIndex switch
+                return GetMainMenuSlotAction(_selectedIndex) switch
                 {
-                    0 => ("Микшер", null),
-                    ExitDoorPetalIndex => ("Закрыть", null),
-                    SettingsPetalIndex => ("Настройки", null),
+                    "mixer" => ("Микшер", null),
+                    "exit" => ("Закрыть", null),
+                    "settings" => ("Настройки", null),
                     _ => (string.Empty, null)
                 };
 
@@ -1580,6 +1642,7 @@ public partial class RadialMenuWindow : Window
                             OpenTriggerMode.Hold => "Зажатие",
                             _ => "1 клик"
                         },
+                        "window" => "открыть",
                         _ => null
                     };
                     return (entry.Title, sub);
@@ -1788,17 +1851,20 @@ public partial class RadialMenuWindow : Window
         for (var i = 0; i < PetalCount; i++)
         {
             var index = i;
-            AttachPetalSlotContent(index, isEmpty: false, (container, center, registerStyle) =>
+            var action = GetMainMenuSlotAction(index);
+            var isEmpty = string.IsNullOrEmpty(action);
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
             {
-                if (index == 0)
+                if (action == "mixer")
                 {
                     AttachIconSlot(container, center, "mixer", 24.0, registerStyle);
                 }
-                else if (index == ExitDoorPetalIndex)
+                else if (action == "exit")
                 {
                     AttachIconSlot(container, center, "exit", 22.0, registerStyle);
                 }
-                else if (index == SettingsPetalIndex)
+                else if (action == "settings")
                 {
                     AttachIconSlot(container, center, "settings", 22.0, registerStyle);
                 }
@@ -1811,7 +1877,7 @@ public partial class RadialMenuWindow : Window
                     }
                     else
                     {
-                        var label = CreateCenteredText((index + 1).ToString(), _theme.TextBrush, 14, FontWeights.SemiBold, 28);
+                        var label = CreateCenteredText((index + 1).ToString(), _theme.MutedTextBrush, 13, FontWeights.SemiBold, 28);
                         PlaceCenteredIn(container, label, center, 28, 20);
                         registerStyle((isSelected, fg) =>
                         {

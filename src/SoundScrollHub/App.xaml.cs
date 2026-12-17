@@ -20,8 +20,10 @@ public partial class App : System.Windows.Application
 
     private Mutex? _singleInstanceMutex;
     private bool _ownsMutex;
+    private SettingsService? _settingsService;
     private GlobalKnobHook? _knobHook;
     private RadialMenuWindow? _radialMenu;
+    private ConfigWindow? _configWindow;
     private Forms.NotifyIcon? _trayIcon;
     private Icon? _generatedTrayIcon;
 
@@ -53,7 +55,10 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        _radialMenu = new RadialMenuWindow();
+        _settingsService = new SettingsService();
+        _radialMenu = new RadialMenuWindow(_settingsService);
+        _radialMenu.OpenConfigWindowRequested += ShowConfigWindow;
+
         InitializeTriggerTimers();
         InitializeTrayIcon();
 
@@ -63,6 +68,25 @@ public partial class App : System.Windows.Application
         _knobHook.KnobRotated += OnKnobRotated;
         _knobHook.EscapePressed += OnEscapePressed;
         _knobHook.Install();
+
+        // Open the companion configuration window automatically once on first launch.
+        if (!_settingsService.Current.HasShownConfigWindow)
+        {
+            _settingsService.Current.HasShownConfigWindow = true;
+            _settingsService.Save();
+            ShowConfigWindow();
+        }
+    }
+
+    private void ShowConfigWindow()
+    {
+        if (_settingsService == null || _radialMenu == null)
+        {
+            return;
+        }
+
+        _configWindow ??= new ConfigWindow(_settingsService, _radialMenu.Theme, _radialMenu.Icons);
+        _configWindow.ShowAndActivate();
     }
 
     private void InitializeTriggerTimers()
@@ -214,7 +238,8 @@ public partial class App : System.Windows.Application
         var isAdmin = IsRunningAsAdministrator();
 
         var contextMenu = new Forms.ContextMenuStrip();
-        contextMenu.Items.Add("Toggle Menu", null, (_, _) => ToggleMenu());
+        contextMenu.Items.Add("Open Settings Window", null, (_, _) => ShowConfigWindow());
+        contextMenu.Items.Add("Toggle Radial Wheel", null, (_, _) => ToggleMenu());
         contextMenu.Items.Add(new Forms.ToolStripSeparator());
         contextMenu.Items.Add("Open Themes Folder", null, (_, _) => OpenThemesFolder());
         contextMenu.Items.Add("Create Template Theme", null, (_, _) => CreateTemplateTheme());
@@ -246,7 +271,7 @@ public partial class App : System.Windows.Application
             Visible = true
         };
 
-        _trayIcon.DoubleClick += (_, _) => ToggleMenu();
+        _trayIcon.DoubleClick += (_, _) => ShowConfigWindow();
     }
 
     private void OpenThemesFolder()
@@ -366,6 +391,7 @@ public partial class App : System.Windows.Application
     protected override void OnExit(ExitEventArgs e)
     {
         _knobHook?.Dispose();
+        _configWindow?.ForceClose();
 
         if (_trayIcon != null)
         {
