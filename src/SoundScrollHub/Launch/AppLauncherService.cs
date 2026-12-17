@@ -44,7 +44,7 @@ public static class AppLauncherService
 
     private static readonly string[] IgnoredExeTokens =
     {
-        "unins", "uninst", "setup", "install", "crash", "updater", "helper", "redist", "vcredist", "dxsetup"
+        "unins", "uninst", "setup", "install", "crash", "updater", "update", "helper", "redist", "vcredist", "dxsetup"
     };
 
     private static readonly ConcurrentDictionary<string, ImageSource?> IconCache =
@@ -53,7 +53,11 @@ public static class AppLauncherService
     public static List<DiscoveredApp> ScanInstalledApps()
     {
         // Smart deduplication: higher-priority sources are inserted first so they win on name collisions.
-        // Priority: 1) Steam protocol, 2) Epic Games protocol, 3) Registry direct .exe, 4) Start Menu / Desktop shortcuts.
+        // Priority:
+        // 1) Steam protocol (preserves DRM/overlay/cloud saves)
+        // 2) Epic Games protocol (preserves EOS/anti-cheat)
+        // 3) Start Menu & Desktop shortcuts (.lnk/.url preserve launch arguments & real icons)
+        // 4) Registry Uninstall direct .exe (fills in installed apps that have no shortcuts)
         var seen = new Dictionary<string, DiscoveredApp>(StringComparer.OrdinalIgnoreCase);
 
         void TryAdd(DiscoveredApp app)
@@ -80,12 +84,12 @@ public static class AppLauncherService
             TryAdd(app);
         }
 
-        foreach (var app in ScanRegistryInstalledApps())
+        foreach (var app in ScanShortcuts())
         {
             TryAdd(app);
         }
 
-        foreach (var app in ScanShortcuts())
+        foreach (var app in ScanRegistryInstalledApps())
         {
             TryAdd(app);
         }
@@ -443,6 +447,16 @@ public static class AppLauncherService
                         }
 
                         if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath) || IsIgnoredExe(exePath))
+                        {
+                            continue;
+                        }
+
+                        // Skip generic launcher.exe entries (e.g. HoYoPlay registering individual games with launcher.exe
+                        // as DisplayIcon) unless the app itself is actually the launcher.
+                        var exeFileName = Path.GetFileName(exePath);
+                        if (string.Equals(exeFileName, "launcher.exe", StringComparison.OrdinalIgnoreCase) &&
+                            !displayName.Contains("launcher", StringComparison.OrdinalIgnoreCase) &&
+                            !displayName.Contains("hoyoplay", StringComparison.OrdinalIgnoreCase))
                         {
                             continue;
                         }
