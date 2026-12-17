@@ -20,10 +20,8 @@ public partial class App : System.Windows.Application
 
     private Mutex? _singleInstanceMutex;
     private bool _ownsMutex;
-    private SettingsService? _settingsService;
     private GlobalKnobHook? _knobHook;
     private RadialMenuWindow? _radialMenu;
-    private ConfigWindow? _configWindow;
     private Forms.NotifyIcon? _trayIcon;
     private Icon? _generatedTrayIcon;
 
@@ -38,19 +36,6 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
 
         var isRestart = e.Args.Any(a => string.Equals(a, RestartArg, StringComparison.OrdinalIgnoreCase));
-        var showConfigOnStart = e.Args.Any(a => string.Equals(a, "--config", StringComparison.OrdinalIgnoreCase));
-
-        DispatcherUnhandledException += (_, exArgs) =>
-        {
-            LogCrash(exArgs.Exception);
-        };
-        AppDomain.CurrentDomain.UnhandledException += (_, exArgs) =>
-        {
-            if (exArgs.ExceptionObject is Exception ex)
-            {
-                LogCrash(ex);
-            }
-        };
         _singleInstanceMutex = new Mutex(false, SingleInstanceMutexName);
 
         try
@@ -68,10 +53,7 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        _settingsService = new SettingsService();
-        _radialMenu = new RadialMenuWindow(_settingsService);
-        _radialMenu.OpenConfigWindowRequested += ShowConfigWindow;
-
+        _radialMenu = new RadialMenuWindow();
         InitializeTriggerTimers();
         InitializeTrayIcon();
 
@@ -81,43 +63,6 @@ public partial class App : System.Windows.Application
         _knobHook.KnobRotated += OnKnobRotated;
         _knobHook.EscapePressed += OnEscapePressed;
         _knobHook.Install();
-
-        // Open the companion configuration window automatically once on first launch (or with --config).
-        if (showConfigOnStart || !_settingsService.Current.HasShownConfigWindow)
-        {
-            _settingsService.Current.HasShownConfigWindow = true;
-            _settingsService.Save();
-            ShowConfigWindow();
-        }
-    }
-
-    private static void LogCrash(Exception ex)
-    {
-        try
-        {
-            var dir = System.IO.Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "SoundScrollHub");
-            System.IO.Directory.CreateDirectory(dir);
-            System.IO.File.AppendAllText(
-                System.IO.Path.Combine(dir, "crash.log"),
-                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}]\n{ex}\n\n");
-        }
-        catch
-        {
-            // Ignore logging errors.
-        }
-    }
-
-    private void ShowConfigWindow()
-    {
-        if (_settingsService == null || _radialMenu == null)
-        {
-            return;
-        }
-
-        _configWindow ??= new ConfigWindow(_settingsService, _radialMenu.Theme, _radialMenu.Icons);
-        _configWindow.ShowAndActivate();
     }
 
     private void InitializeTriggerTimers()
@@ -269,8 +214,7 @@ public partial class App : System.Windows.Application
         var isAdmin = IsRunningAsAdministrator();
 
         var contextMenu = new Forms.ContextMenuStrip();
-        contextMenu.Items.Add("Open Settings Window", null, (_, _) => ShowConfigWindow());
-        contextMenu.Items.Add("Toggle Radial Wheel", null, (_, _) => ToggleMenu());
+        contextMenu.Items.Add("Toggle Menu", null, (_, _) => ToggleMenu());
         contextMenu.Items.Add(new Forms.ToolStripSeparator());
         contextMenu.Items.Add("Open Themes Folder", null, (_, _) => OpenThemesFolder());
         contextMenu.Items.Add("Create Template Theme", null, (_, _) => CreateTemplateTheme());
@@ -302,7 +246,7 @@ public partial class App : System.Windows.Application
             Visible = true
         };
 
-        _trayIcon.DoubleClick += (_, _) => ShowConfigWindow();
+        _trayIcon.DoubleClick += (_, _) => ToggleMenu();
     }
 
     private void OpenThemesFolder()
@@ -422,7 +366,6 @@ public partial class App : System.Windows.Application
     protected override void OnExit(ExitEventArgs e)
     {
         _knobHook?.Dispose();
-        _configWindow?.ForceClose();
 
         if (_trayIcon != null)
         {

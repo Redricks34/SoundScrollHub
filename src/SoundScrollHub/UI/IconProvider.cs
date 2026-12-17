@@ -67,7 +67,6 @@ public sealed class IconProvider
             "tap1" => CreateTapCountIcon("1×", vectorBrush, size),
             "tap2" => CreateTapCountIcon("2×", vectorBrush, size),
             "hold" => CreateHoldIcon(vectorBrush, size),
-            "window" => CreateWindowIcon(vectorBrush, size),
             "back" => CreateBackSymbol(vectorBrush, size),
             _ => CreateFallbackText(iconName, vectorBrush, size)
         };
@@ -572,35 +571,6 @@ public sealed class IconProvider
         Canvas.SetLeft(dot, 8.5);
         Canvas.SetTop(dot, 8.5);
         canvas.Children.Add(dot);
-
-        return WrapIcon(canvas, size);
-    }
-
-    private static Viewbox CreateWindowIcon(SolidColorBrush brush, double size)
-    {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        var frame = new System.Windows.Shapes.Rectangle
-        {
-            Width = 18.0,
-            Height = 14.0,
-            RadiusX = 2.2,
-            RadiusY = 2.2,
-            Fill = System.Windows.Media.Brushes.Transparent,
-            Stroke = brush,
-            StrokeThickness = 2.0
-        };
-        Canvas.SetLeft(frame, 3.0);
-        Canvas.SetTop(frame, 5.0);
-        canvas.Children.Add(frame);
-
-        // Top titlebar divider line
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 3.5,9.5 L 20.5,9.5"),
-            Stroke = brush,
-            StrokeThickness = 1.8
-        });
 
         return WrapIcon(canvas, size);
     }
