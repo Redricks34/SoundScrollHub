@@ -1361,6 +1361,7 @@ public partial class RadialMenuWindow : Window
             {
                 Name = picker.SelectedName ?? System.IO.Path.GetFileNameWithoutExtension(picker.SelectedTargetPath!),
                 TargetPath = picker.SelectedTargetPath!,
+                IconPath = picker.SelectedIconPath,
                 RunAsAdmin = false
             };
             _settingsService.Current.LauncherApps.Add(entry);
@@ -1379,6 +1380,7 @@ public partial class RadialMenuWindow : Window
         {
             target.Name = picker.SelectedName ?? System.IO.Path.GetFileNameWithoutExtension(picker.SelectedTargetPath);
             target.TargetPath = picker.SelectedTargetPath;
+            target.IconPath = picker.SelectedIconPath;
             _settingsService.Save();
         }
 
@@ -3488,7 +3490,7 @@ public partial class RadialMenuWindow : Window
     {
         if (app != null)
         {
-            var icon = AppLauncherService.GetShellIcon(app.TargetPath);
+            var icon = AppLauncherService.GetAppIcon(app);
             if (icon != null)
             {
                 var img = new System.Windows.Controls.Image

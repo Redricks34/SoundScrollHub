@@ -4,19 +4,30 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Microsoft.Win32;
 using SoundScrollHub.Settings;
 
 namespace SoundScrollHub.Launch;
 
-public sealed record DiscoveredApp(string Name, string TargetPath, string SourceLabel, ImageSource? Icon);
+public sealed record DiscoveredApp(
+    string Name,
+    string TargetPath,
+    string? IconPath,
+    string SourceLabel,
+    ImageSource? Icon);
 
 /// <summary>
-/// Scans installed Windows Start Menu & Desktop shortcuts (.lnk / .url), extracts shell icons,
-/// and launches apps/games with optional Administrator elevation.
+/// Smart installed app & game scanner and launcher:
+/// 1. Steam library manifests (launches via steam://rungameid/<id> so DRM/overlay/cloud saves work)
+/// 2. Epic Games manifests (launches via com.epicgames.launcher:// so EOS/anti-cheat work)
+/// 3. Windows Uninstall registry entries (direct .exe for installed apps & standalone games)
+/// 4. Start Menu & Desktop shortcuts (.lnk / .url)
 /// </summary>
 public static class AppLauncherService
 {
@@ -26,7 +37,14 @@ public static class AppLauncherService
     private static readonly string[] IgnoredNameTokens =
     {
         "uninstall", "удалить", "удаление", "readme", "help", "manual",
-        "documentation", "website", "license", "changelog", "release notes"
+        "documentation", "website", "license", "changelog", "release notes",
+        "redistributable", "runtime", "sdk", "driver", "update for", "hotfix",
+        "steamworks common", "proton ", "steam linux runtime"
+    };
+
+    private static readonly string[] IgnoredExeTokens =
+    {
+        "unins", "uninst", "setup", "install", "crash", "updater", "helper", "redist", "vcredist", "dxsetup"
     };
 
     private static readonly ConcurrentDictionary<string, ImageSource?> IconCache =
@@ -34,39 +52,42 @@ public static class AppLauncherService
 
     public static List<DiscoveredApp> ScanInstalledApps()
     {
-        var roots = new (string Path, string Label)[]
-        {
-            (Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Пуск"),
-            (Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Пуск"),
-            (Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Рабочий стол"),
-            (Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), "Рабочий стол")
-        };
-
+        // Smart deduplication: higher-priority sources are inserted first so they win on name collisions.
+        // Priority: 1) Steam protocol, 2) Epic Games protocol, 3) Registry direct .exe, 4) Start Menu / Desktop shortcuts.
         var seen = new Dictionary<string, DiscoveredApp>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (root, label) in roots)
+        void TryAdd(DiscoveredApp app)
         {
-            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+            var key = NormalizeNameKey(app.Name);
+            if (string.IsNullOrWhiteSpace(key) || IsIgnoredName(app.Name))
             {
-                continue;
+                return;
             }
 
-            foreach (var file in EnumerateShortcutsSafe(root))
+            if (!seen.ContainsKey(key))
             {
-                var name = Path.GetFileNameWithoutExtension(file).Trim();
-                if (string.IsNullOrWhiteSpace(name) || IsIgnoredShortcut(name))
-                {
-                    continue;
-                }
-
-                if (seen.ContainsKey(name))
-                {
-                    continue;
-                }
-
-                var icon = GetShellIcon(file);
-                seen[name] = new DiscoveredApp(name, file, label, icon);
+                seen[key] = app;
             }
+        }
+
+        foreach (var app in ScanSteamGames())
+        {
+            TryAdd(app);
+        }
+
+        foreach (var app in ScanEpicGames())
+        {
+            TryAdd(app);
+        }
+
+        foreach (var app in ScanRegistryInstalledApps())
+        {
+            TryAdd(app);
+        }
+
+        foreach (var app in ScanShortcuts())
+        {
+            TryAdd(app);
         }
 
         return seen.Values
@@ -74,7 +95,21 @@ public static class AppLauncherService
             .ToList();
     }
 
-    public static ImageSource? GetShellIcon(string filePath)
+    public static ImageSource? GetAppIcon(LauncherAppEntry app)
+    {
+        if (!string.IsNullOrWhiteSpace(app.IconPath))
+        {
+            var icon = GetShellIcon(app.IconPath);
+            if (icon != null)
+            {
+                return icon;
+            }
+        }
+
+        return GetShellIcon(app.TargetPath);
+    }
+
+    public static ImageSource? GetShellIcon(string? filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath))
         {
@@ -88,7 +123,6 @@ public static class AppLauncherService
                 return null;
             }
 
-            // For .url files (Steam / Epic Games / HoYoPlay), try reading explicit IconFile= first.
             if (path.EndsWith(".url", StringComparison.OrdinalIgnoreCase))
             {
                 var urlIcon = TryExtractUrlIcon(path);
@@ -152,21 +186,25 @@ public static class AppLauncherService
 
         try
         {
+            var isUri = app.TargetPath.Contains("://", StringComparison.Ordinal);
             var psi = new ProcessStartInfo
             {
                 FileName = app.TargetPath,
                 UseShellExecute = true
             };
 
-            var dir = Path.GetDirectoryName(app.TargetPath);
-            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+            if (!isUri)
             {
-                psi.WorkingDirectory = dir;
-            }
+                var dir = Path.GetDirectoryName(app.TargetPath);
+                if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+                {
+                    psi.WorkingDirectory = dir;
+                }
 
-            if (app.RunAsAdmin)
-            {
-                psi.Verb = "runas";
+                if (app.RunAsAdmin)
+                {
+                    psi.Verb = "runas";
+                }
             }
 
             Process.Start(psi);
@@ -174,13 +212,373 @@ public static class AppLauncherService
         }
         catch (Win32Exception)
         {
-            // User cancelled UAC or target file not found.
             return false;
         }
         catch
         {
             return false;
         }
+    }
+
+    private static IEnumerable<DiscoveredApp> ScanSteamGames()
+    {
+        var results = new List<DiscoveredApp>();
+        var steamPath = GetSteamInstallPath();
+        if (string.IsNullOrWhiteSpace(steamPath) || !Directory.Exists(steamPath))
+        {
+            return results;
+        }
+
+        var libraryPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { steamPath };
+        var vdfPath = Path.Combine(steamPath, "steamapps", "libraryfolders.vdf");
+        if (File.Exists(vdfPath))
+        {
+            try
+            {
+                var content = File.ReadAllText(vdfPath);
+                foreach (Match m in Regex.Matches(content, "\"path\"\\s+\"([^\"]+)\""))
+                {
+                    var lib = m.Groups[1].Value.Replace("\\\\", "\\");
+                    if (Directory.Exists(lib))
+                    {
+                        libraryPaths.Add(lib);
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore malformed VDF.
+            }
+        }
+
+        var steamExe = Path.Combine(steamPath, "steam.exe");
+
+        foreach (var lib in libraryPaths)
+        {
+            var steamAppsDir = Path.Combine(lib, "steamapps");
+            if (!Directory.Exists(steamAppsDir))
+            {
+                continue;
+            }
+
+            string[] manifests;
+            try
+            {
+                manifests = Directory.GetFiles(steamAppsDir, "appmanifest_*.acf");
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var manifest in manifests)
+            {
+                try
+                {
+                    var text = File.ReadAllText(manifest);
+                    var appId = MatchAcfValue(text, "appid");
+                    var name = MatchAcfValue(text, "name");
+                    var installDir = MatchAcfValue(text, "installdir");
+
+                    if (string.IsNullOrWhiteSpace(appId) ||
+                        string.IsNullOrWhiteSpace(name) ||
+                        appId == "228980" ||
+                        IsIgnoredName(name))
+                    {
+                        continue;
+                    }
+
+                    string? iconPath = null;
+                    if (!string.IsNullOrWhiteSpace(installDir))
+                    {
+                        var gameDir = Path.Combine(steamAppsDir, "common", installDir);
+                        iconPath = FindPrimaryExecutableInDir(gameDir);
+                    }
+
+                    iconPath ??= File.Exists(steamExe) ? steamExe : null;
+                    var icon = GetShellIcon(iconPath);
+
+                    results.Add(new DiscoveredApp(
+                        name.Trim(),
+                        $"steam://rungameid/{appId}",
+                        iconPath,
+                        "Steam",
+                        icon));
+                }
+                catch
+                {
+                    // Skip unreadable manifest.
+                }
+            }
+        }
+
+        return results;
+    }
+
+    private static IEnumerable<DiscoveredApp> ScanEpicGames()
+    {
+        var results = new List<DiscoveredApp>();
+        var manifestsDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "Epic",
+            "EpicGamesLauncher",
+            "Data",
+            "Manifests");
+
+        if (!Directory.Exists(manifestsDir))
+        {
+            return results;
+        }
+
+        string[] files;
+        try
+        {
+            files = Directory.GetFiles(manifestsDir, "*.item");
+        }
+        catch
+        {
+            return results;
+        }
+
+        foreach (var file in files)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(file));
+                var root = doc.RootElement;
+
+                var displayName = root.TryGetProperty("DisplayName", out var dn) ? dn.GetString() : null;
+                var appName = root.TryGetProperty("AppName", out var an) ? an.GetString() : null;
+                var ns = root.TryGetProperty("CatalogNamespace", out var cn) ? cn.GetString() : null;
+                var itemId = root.TryGetProperty("CatalogItemId", out var ci) ? ci.GetString() : null;
+                var installLoc = root.TryGetProperty("InstallLocation", out var il) ? il.GetString() : null;
+                var launchExe = root.TryGetProperty("LaunchExecutable", out var le) ? le.GetString() : null;
+
+                if (string.IsNullOrWhiteSpace(displayName) ||
+                    string.IsNullOrWhiteSpace(appName) ||
+                    string.IsNullOrWhiteSpace(ns) ||
+                    string.IsNullOrWhiteSpace(itemId))
+                {
+                    continue;
+                }
+
+                string? exePath = null;
+                if (!string.IsNullOrWhiteSpace(installLoc) && !string.IsNullOrWhiteSpace(launchExe))
+                {
+                    var candidate = Path.Combine(installLoc, launchExe);
+                    if (File.Exists(candidate))
+                    {
+                        exePath = candidate;
+                    }
+                }
+
+                var uri = $"com.epicgames.launcher://apps/{Uri.EscapeDataString($"{ns}:{itemId}:{appName}")}?action=launch&silent=true";
+                var icon = GetShellIcon(exePath);
+
+                results.Add(new DiscoveredApp(
+                    displayName.Trim(),
+                    uri,
+                    exePath,
+                    "Epic Games",
+                    icon));
+            }
+            catch
+            {
+                // Skip malformed Epic manifest.
+            }
+        }
+
+        return results;
+    }
+
+    private static IEnumerable<DiscoveredApp> ScanRegistryInstalledApps()
+    {
+        var results = new List<DiscoveredApp>();
+        var hives = new (RegistryKey Root, string SubKey)[]
+        {
+            (Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")
+        };
+
+        foreach (var (root, subKeyPath) in hives)
+        {
+            try
+            {
+                using var uninstallKey = root.OpenSubKey(subKeyPath);
+                if (uninstallKey == null)
+                {
+                    continue;
+                }
+
+                foreach (var subName in uninstallKey.GetSubKeyNames())
+                {
+                    try
+                    {
+                        using var appKey = uninstallKey.OpenSubKey(subName);
+                        if (appKey == null)
+                        {
+                            continue;
+                        }
+
+                        if (appKey.GetValue("SystemComponent") is int sysComp && sysComp == 1)
+                        {
+                            continue;
+                        }
+
+                        var displayName = appKey.GetValue("DisplayName") as string;
+                        if (string.IsNullOrWhiteSpace(displayName) || IsIgnoredName(displayName))
+                        {
+                            continue;
+                        }
+
+                        var exePath = ExtractExeFromDisplayIcon(appKey.GetValue("DisplayIcon") as string);
+                        if (exePath == null)
+                        {
+                            var installLoc = appKey.GetValue("InstallLocation") as string;
+                            if (!string.IsNullOrWhiteSpace(installLoc) && Directory.Exists(installLoc))
+                            {
+                                exePath = FindPrimaryExecutableInDir(installLoc);
+                            }
+                        }
+
+                        if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath) || IsIgnoredExe(exePath))
+                        {
+                            continue;
+                        }
+
+                        var icon = GetShellIcon(exePath);
+                        results.Add(new DiscoveredApp(
+                            displayName.Trim(),
+                            exePath,
+                            exePath,
+                            "Установлено",
+                            icon));
+                    }
+                    catch
+                    {
+                        // Skip unreadable subkey.
+                    }
+                }
+            }
+            catch
+            {
+                // Skip inaccessible registry hive.
+            }
+        }
+
+        return results;
+    }
+
+    private static IEnumerable<DiscoveredApp> ScanShortcuts()
+    {
+        var results = new List<DiscoveredApp>();
+        var roots = new (string Path, string Label)[]
+        {
+            (Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Пуск"),
+            (Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Пуск"),
+            (Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Рабочий стол"),
+            (Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), "Рабочий стол")
+        };
+
+        foreach (var (root, label) in roots)
+        {
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+            {
+                continue;
+            }
+
+            foreach (var file in EnumerateShortcutsSafe(root))
+            {
+                var name = Path.GetFileNameWithoutExtension(file).Trim();
+                if (string.IsNullOrWhiteSpace(name) || IsIgnoredName(name))
+                {
+                    continue;
+                }
+
+                var icon = GetShellIcon(file);
+                results.Add(new DiscoveredApp(name, file, file, label, icon));
+            }
+        }
+
+        return results;
+    }
+
+    private static string? GetSteamInstallPath()
+    {
+        try
+        {
+            using var cu = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam");
+            var path = cu?.GetValue("SteamPath") as string;
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                return path.Replace('/', '\\');
+            }
+
+            using var lm = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Valve\Steam");
+            return lm?.GetValue("InstallPath") as string;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? MatchAcfValue(string text, string key)
+    {
+        var m = Regex.Match(text, $"\"{Regex.Escape(key)}\"\\s+\"([^\"]+)\"", RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value : null;
+    }
+
+    private static string? ExtractExeFromDisplayIcon(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var cleaned = raw.Trim();
+        var commaIdx = cleaned.LastIndexOf(',');
+        if (commaIdx > 0 && int.TryParse(cleaned.Substring(commaIdx + 1).Trim(), out _))
+        {
+            cleaned = cleaned.Substring(0, commaIdx);
+        }
+
+        cleaned = cleaned.Trim().Trim('"');
+        if (cleaned.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(cleaned))
+        {
+            return cleaned;
+        }
+
+        return null;
+    }
+
+    private static string? FindPrimaryExecutableInDir(string dir)
+    {
+        if (!Directory.Exists(dir))
+        {
+            return null;
+        }
+
+        try
+        {
+            var exes = Directory.GetFiles(dir, "*.exe", SearchOption.TopDirectoryOnly)
+                .Where(f => !IsIgnoredExe(f))
+                .Select(f => new FileInfo(f))
+                .OrderByDescending(f => f.Length)
+                .ToList();
+
+            return exes.FirstOrDefault()?.FullName;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string NormalizeNameKey(string name)
+    {
+        return Regex.Replace(name.Trim().ToLowerInvariant(), @"[\s\-_:™®©]+", " ").Trim();
     }
 
     private static ImageSource? TryExtractUrlIcon(string urlFilePath)
@@ -258,11 +656,25 @@ public static class AppLauncherService
         }
     }
 
-    private static bool IsIgnoredShortcut(string name)
+    private static bool IsIgnoredName(string name)
     {
         foreach (var token in IgnoredNameTokens)
         {
             if (name.Contains(token, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsIgnoredExe(string exePath)
+    {
+        var fileName = Path.GetFileNameWithoutExtension(exePath);
+        foreach (var token in IgnoredExeTokens)
+        {
+            if (fileName.Contains(token, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

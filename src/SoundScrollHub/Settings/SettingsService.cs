@@ -22,6 +22,7 @@ public sealed class LauncherAppEntry
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = string.Empty;
     public string TargetPath { get; set; } = string.Empty;
+    public string? IconPath { get; set; }
     public bool RunAsAdmin { get; set; }
 }
 

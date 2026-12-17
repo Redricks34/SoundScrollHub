@@ -13,6 +13,7 @@ public partial class AppPickerWindow : Window
 
     public string? SelectedName { get; private set; }
     public string? SelectedTargetPath { get; private set; }
+    public string? SelectedIconPath { get; private set; }
 
     public AppPickerWindow(string title = "Выбрать приложение")
     {
@@ -85,6 +86,7 @@ public partial class AppPickerWindow : Window
         {
             SelectedName = app.Name;
             SelectedTargetPath = app.TargetPath;
+            SelectedIconPath = app.IconPath;
             DialogResult = true;
             Close();
         }
@@ -103,6 +105,7 @@ public partial class AppPickerWindow : Window
         if (dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FileName))
         {
             SelectedTargetPath = dialog.FileName;
+            SelectedIconPath = dialog.FileName;
             SelectedName = Path.GetFileNameWithoutExtension(dialog.FileName);
             DialogResult = true;
             Close();
