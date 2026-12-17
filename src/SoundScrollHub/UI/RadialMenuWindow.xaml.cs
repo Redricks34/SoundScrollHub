@@ -19,7 +19,8 @@ public partial class RadialMenuWindow : Window
         SettingsMenu,
         PositionSettings,
         PinPositionPicker,
-        AutostartSettings
+        AutostartSettings,
+        VolumeStepAdjust
     }
 
     private enum PageScrollDirection
@@ -47,7 +48,6 @@ public partial class RadialMenuWindow : Window
     private const double DialOuterRadius = 96.0;
     private const double DialRingRadius = 80.0;
     private const double DialRingThickness = 14.0;
-    private const float VolumeStep = 0.01f; // 1% per knob detent
 
     // Flat, minimalist high-contrast palette (zero gradients) visible on any background.
     private static readonly SolidColorBrush SurfaceBrush = CreateFrozenBrush(0xEB, 0x18, 0x18, 0x1B);
@@ -89,6 +89,9 @@ public partial class RadialMenuWindow : Window
     private double _pendingPinCenterY;
     private double _restoreLeft;
     private double _restoreTop;
+
+    // Volume step picker state
+    private int _pendingVolumeStep = 1;
 
     public bool IsMenuOpen => IsVisible;
 
@@ -165,6 +168,13 @@ public partial class RadialMenuWindow : Window
         if (_mode == MenuViewMode.AppVolumeAdjust)
         {
             AdjustActiveAppVolume(delta);
+            return;
+        }
+
+        if (_mode == MenuViewMode.VolumeStepAdjust)
+        {
+            _pendingVolumeStep = Math.Clamp(_pendingVolumeStep + delta, 1, 100);
+            RenderCurrentView();
             return;
         }
 
@@ -276,6 +286,12 @@ public partial class RadialMenuWindow : Window
             case MenuViewMode.AutostartSettings:
                 HandleAutostartSettingsConfirm();
                 break;
+
+            case MenuViewMode.VolumeStepAdjust:
+                _settingsService.Current.VolumeStepPercent = Math.Clamp(_pendingVolumeStep, 1, 100);
+                _settingsService.Save();
+                EnterSettingsMenu(selectedIndex: 2);
+                break;
         }
     }
 
@@ -297,8 +313,15 @@ public partial class RadialMenuWindow : Window
                 break;
 
             case MenuViewMode.PositionSettings:
+                EnterSettingsMenu(selectedIndex: 0);
+                break;
+
             case MenuViewMode.AutostartSettings:
-                EnterSettingsMenu();
+                EnterSettingsMenu(selectedIndex: 1);
+                break;
+
+            case MenuViewMode.VolumeStepAdjust:
+                EnterSettingsMenu(selectedIndex: 2);
                 break;
 
             case MenuViewMode.SettingsMenu:
@@ -451,8 +474,9 @@ public partial class RadialMenuWindow : Window
             return;
         }
 
+        var stepPercent = Math.Clamp(_settingsService.Current.VolumeStepPercent, 1, 100);
         var currentPercent = (int)Math.Round(_activeApp.Volume * 100f);
-        var nextPercent = Math.Clamp(currentPercent + (delta * (int)Math.Round(VolumeStep * 100f)), 0, 100);
+        var nextPercent = Math.Clamp(currentPercent + (delta * stepPercent), 0, 100);
         var nextVolume = nextPercent / 100f;
 
         _mixerService.QueueSetAppVolume(_activeApp, nextVolume, unmuteIfIncreasing: delta > 0);
@@ -491,11 +515,11 @@ public partial class RadialMenuWindow : Window
         Top = targetTop;
     }
 
-    private void EnterSettingsMenu()
+    private void EnterSettingsMenu(int selectedIndex = 0)
     {
         StopPinFollowTimer();
         _mode = MenuViewMode.SettingsMenu;
-        _selectedIndex = 0;
+        _selectedIndex = selectedIndex;
         RenderCurrentView();
     }
 
@@ -511,6 +535,12 @@ public partial class RadialMenuWindow : Window
         {
             _mode = MenuViewMode.AutostartSettings;
             _selectedIndex = 0;
+            RenderCurrentView();
+        }
+        else if (_selectedIndex == 2)
+        {
+            _pendingVolumeStep = Math.Clamp(_settingsService.Current.VolumeStepPercent, 1, 100);
+            _mode = MenuViewMode.VolumeStepAdjust;
             RenderCurrentView();
         }
         else if (_selectedIndex == BackPetalIndex)
@@ -716,6 +746,10 @@ public partial class RadialMenuWindow : Window
 
             case MenuViewMode.AutostartSettings:
                 RenderAutostartSettings();
+                break;
+
+            case MenuViewMode.VolumeStepAdjust:
+                RenderVolumeStepDial();
                 break;
         }
     }
@@ -1197,8 +1231,9 @@ public partial class RadialMenuWindow : Window
             var isSelected = index == _selectedIndex;
             var isPositionPetal = index == 0;
             var isAutostartPetal = index == 1;
+            var isVolumeStepPetal = index == 2;
             var isBackPetal = index == BackPetalIndex;
-            var isEmpty = !isPositionPetal && !isAutostartPetal && !isBackPetal;
+            var isEmpty = !isPositionPetal && !isAutostartPetal && !isVolumeStepPetal && !isBackPetal;
 
             var midAngle = -90.0 + (i * sectorAngle);
             var startAngle = midAngle - (sweepAngle / 2.0);
@@ -1223,6 +1258,11 @@ public partial class RadialMenuWindow : Window
                 var icon = CreatePowerIcon(fg, 22.0);
                 PlaceCentered(icon, contentCenter, 22.0, 22.0);
             }
+            else if (isVolumeStepPetal)
+            {
+                var icon = CreateStepDialIcon(fg, 22.0);
+                PlaceCentered(icon, contentCenter, 22.0, 22.0);
+            }
             else if (isBackPetal)
             {
                 var backLabel = CreateCenteredText("↩", fg, 17, FontWeights.Bold, 28);
@@ -1242,10 +1282,12 @@ public partial class RadialMenuWindow : Window
             : _settingsService.Current.AutostartAsAdmin
                 ? "Вкл (Адм)"
                 : "Вкл";
+        var stepSub = $"±{_settingsService.Current.VolumeStepPercent}%";
         var (title, sub) = _selectedIndex switch
         {
             0 => ("Позиция", modeText),
             1 => ("Автозапуск", autostartSub),
+            2 => ("Шаг звука", stepSub),
             BackPetalIndex => ("Назад", (string?)null),
             _ => ("Настройки", (string?)null)
         };
@@ -1559,6 +1601,111 @@ public partial class RadialMenuWindow : Window
         }
 
         RenderCenterCircle(title, sub);
+    }
+
+    private void RenderVolumeStepDial()
+    {
+        var step = Math.Clamp(_pendingVolumeStep, 1, 100);
+
+        // Flat solid background disc with high-contrast outline
+        var outerDisc = new Ellipse
+        {
+            Width = DialOuterRadius * 2.0,
+            Height = DialOuterRadius * 2.0,
+            Fill = SurfaceBrush,
+            Stroke = BorderBrushColor,
+            StrokeThickness = 2.0,
+            IsHitTestVisible = false
+        };
+        Canvas.SetLeft(outerDisc, Center - DialOuterRadius);
+        Canvas.SetTop(outerDisc, Center - DialOuterRadius);
+        MenuCanvas.Children.Add(outerDisc);
+
+        var ringEllipseSize = (DialRingRadius * 2.0) + DialRingThickness;
+        var ringEllipseOffset = Center - (ringEllipseSize / 2.0);
+
+        // Background track ring
+        var trackRing = new Ellipse
+        {
+            Width = ringEllipseSize,
+            Height = ringEllipseSize,
+            Fill = System.Windows.Media.Brushes.Transparent,
+            Stroke = DialTrackBrush,
+            StrokeThickness = DialRingThickness,
+            IsHitTestVisible = false
+        };
+        Canvas.SetLeft(trackRing, ringEllipseOffset);
+        Canvas.SetTop(trackRing, ringEllipseOffset);
+        MenuCanvas.Children.Add(trackRing);
+
+        // Filled progress arc (1..100)
+        if (step >= 100)
+        {
+            var fullRing = new Ellipse
+            {
+                Width = ringEllipseSize,
+                Height = ringEllipseSize,
+                Fill = System.Windows.Media.Brushes.Transparent,
+                Stroke = ActiveSurfaceBrush,
+                StrokeThickness = DialRingThickness,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(fullRing, ringEllipseOffset);
+            Canvas.SetTop(fullRing, ringEllipseOffset);
+            MenuCanvas.Children.Add(fullRing);
+        }
+        else
+        {
+            var sweepDegrees = (step / 100.0) * 360.0;
+            var arcPath = new Path
+            {
+                Data = CreateArcGeometry(DialRingRadius, -90.0, -90.0 + sweepDegrees),
+                Stroke = ActiveSurfaceBrush,
+                StrokeThickness = DialRingThickness,
+                StrokeStartLineCap = PenLineCap.Flat,
+                StrokeEndLineCap = PenLineCap.Flat,
+                IsHitTestVisible = false
+            };
+            MenuCanvas.Children.Add(arcPath);
+        }
+
+        // Center content: icon, big step value, label
+        var centerStack = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Vertical,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+
+        var icon = CreateStepDialIcon(TextBrush, 22.0);
+        icon.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
+        icon.Margin = new Thickness(0, 0, 0, 4);
+        centerStack.Children.Add(icon);
+
+        centerStack.Children.Add(new TextBlock
+        {
+            Text = $"±{step}%",
+            Foreground = TextBrush,
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+            FontSize = 24,
+            FontWeight = FontWeights.Bold,
+            TextAlignment = TextAlignment.Center,
+            LineHeight = 26
+        });
+
+        centerStack.Children.Add(new TextBlock
+        {
+            Text = "Шаг звука",
+            Foreground = MutedTextBrush,
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            TextAlignment = TextAlignment.Center,
+            Margin = new Thickness(0, 2, 0, 0)
+        });
+
+        PlaceCentered(centerStack, new System.Windows.Point(Center, Center), 124, 92);
     }
 
     private void RenderCenterCircle(string title, string? subtitle)
@@ -1938,6 +2085,56 @@ public partial class RadialMenuWindow : Window
             StrokeLineJoin = PenLineJoin.Round
         };
         canvas.Children.Add(inner);
+
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Child = canvas,
+            IsHitTestVisible = false
+        };
+    }
+
+    private static Viewbox CreateStepDialIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // Three stepped vertical equalizer/step bars (increasing height)
+        var bar1 = new System.Windows.Shapes.Rectangle
+        {
+            Width = 3.6,
+            Height = 6.0,
+            RadiusX = 1.0,
+            RadiusY = 1.0,
+            Fill = brush
+        };
+        Canvas.SetLeft(bar1, 4.0);
+        Canvas.SetTop(bar1, 14.0);
+        canvas.Children.Add(bar1);
+
+        var bar2 = new System.Windows.Shapes.Rectangle
+        {
+            Width = 3.6,
+            Height = 10.5,
+            RadiusX = 1.0,
+            RadiusY = 1.0,
+            Fill = brush
+        };
+        Canvas.SetLeft(bar2, 10.2);
+        Canvas.SetTop(bar2, 9.5);
+        canvas.Children.Add(bar2);
+
+        var bar3 = new System.Windows.Shapes.Rectangle
+        {
+            Width = 3.6,
+            Height = 15.0,
+            RadiusX = 1.0,
+            RadiusY = 1.0,
+            Fill = brush
+        };
+        Canvas.SetLeft(bar3, 16.4);
+        Canvas.SetTop(bar3, 5.0);
+        canvas.Children.Add(bar3);
 
         return new Viewbox
         {

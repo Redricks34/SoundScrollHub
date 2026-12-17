@@ -17,6 +17,7 @@ public sealed class AppSettings
     public double PinnedCenterY { get; set; }
     public bool AutostartEnabled { get; set; }
     public bool AutostartAsAdmin { get; set; }
+    public int VolumeStepPercent { get; set; } = 1;
 }
 
 /// <summary>
@@ -71,6 +72,7 @@ public sealed class SettingsService
                 var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
                 if (loaded != null)
                 {
+                    loaded.VolumeStepPercent = Math.Clamp(loaded.VolumeStepPercent, 1, 100);
                     return loaded;
                 }
             }
