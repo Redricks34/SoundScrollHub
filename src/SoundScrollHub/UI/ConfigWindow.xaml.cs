@@ -25,16 +25,20 @@ public partial class ConfigWindow : Window
     private const double CanvasSize = 280.0;
     private const double Center = CanvasSize / 2.0;
 
-    private static readonly SolidColorBrush CardBg = FreezeBrush(0x1C, 0x1C, 0x22);
-    private static readonly SolidColorBrush CardHoverBg = FreezeBrush(0x24, 0x24, 0x2C);
-    private static readonly SolidColorBrush CardBorder = FreezeBrush(0x2B, 0x2B, 0x35);
+    private static readonly SolidColorBrush CardBg = FreezeBrush(0x1A, 0x1D, 0x27);
+    private static readonly SolidColorBrush CardHoverBg = FreezeBrush(0x22, 0x26, 0x34);
+    private static readonly SolidColorBrush CardBorder = FreezeBrush(0x26, 0x2B, 0x3A);
     private static readonly SolidColorBrush AccentBrush = FreezeBrush(0xF5, 0x9E, 0x0B);
-    private static readonly SolidColorBrush MutedBrush = FreezeBrush(0xA1, 0xA1, 0xAA);
-    private static readonly SolidColorBrush IconWellBg = FreezeBrush(0x11, 0x11, 0x15);
+    private static readonly SolidColorBrush MutedBrush = FreezeBrush(0x9A, 0xA1, 0xB2);
+    private static readonly SolidColorBrush IconWellBg = FreezeBrush(0x10, 0x12, 0x18);
 
     private readonly SettingsService _settings;
     private readonly ThemeManager _theme;
     private readonly IconProvider _icons;
+
+    // Non-destructive drop highlight overlay (never clears WheelPreviewCanvas mid-drag!)
+    private Path? _dropHighlightPath;
+    private TextBlock? _centerPreviewLabel;
 
     private int _selectedSlotIndex = -1;
     private int _dragHoverSlotIndex = -1;
@@ -58,6 +62,7 @@ public partial class ConfigWindow : Window
 
         SyncControlsFromSettings();
         RebuildDraggableActionCards();
+        RebuildThemeCards();
         RenderWheelPreview();
     }
 
@@ -65,6 +70,7 @@ public partial class ConfigWindow : Window
     {
         SyncControlsFromSettings();
         RebuildDraggableActionCards();
+        RebuildThemeCards();
         RenderWheelPreview();
 
         if (!IsVisible)
@@ -111,6 +117,7 @@ public partial class ConfigWindow : Window
 
             SyncControlsFromSettings();
             RebuildDraggableActionCards();
+            RebuildThemeCards();
             RenderWheelPreview();
         });
     }
@@ -126,6 +133,7 @@ public partial class ConfigWindow : Window
 
             SyncControlsFromSettings();
             RebuildDraggableActionCards();
+            RebuildThemeCards();
             RenderWheelPreview();
         });
     }
@@ -142,13 +150,6 @@ public partial class ConfigWindow : Window
             TriggerHoldRadio.IsChecked = cur.OpenTriggerMode == OpenTriggerMode.Hold;
             UpdateTriggerHint(cur.OpenTriggerMode);
 
-            var packs = _theme.GetAvailableThemePacks();
-            ThemeCombo.Items.Clear();
-            foreach (var pack in packs)
-            {
-                ThemeCombo.Items.Add(pack.Name);
-            }
-            ThemeCombo.SelectedItem = _theme.ActiveThemeName;
             ActiveThemeBadgeText.Text = _theme.ActiveThemeName;
 
             VolumeStepSlider.Value = Math.Clamp(cur.VolumeStepPercent, 1, 100);
@@ -174,6 +175,155 @@ public partial class ConfigWindow : Window
         };
     }
 
+    private void RebuildThemeCards()
+    {
+        ThemeCardsPanel.Children.Clear();
+        var packs = _theme.GetAvailableThemePacks();
+
+        foreach (var pack in packs)
+        {
+            var isActive = string.Equals(pack.Name, _theme.ActiveThemeName, StringComparison.OrdinalIgnoreCase);
+
+            var card = new Border
+            {
+                Background = isActive ? FreezeBrush(0x21, 0x25, 0x35) : CardBg,
+                BorderBrush = isActive ? AccentBrush : CardBorder,
+                BorderThickness = new Thickness(isActive ? 1.5 : 1.0),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 8),
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            // Pack thumbnail or unreplaceable Default badge
+            FrameworkElement thumbContent;
+            if (pack.IsBuiltIn)
+            {
+                thumbContent = IconProvider.CreateDefaultThemeBadge(
+                    isActive ? AccentBrush : _theme.TextBrush,
+                    22.0);
+            }
+            else if (pack.PackIcon != null)
+            {
+                var img = new System.Windows.Controls.Image
+                {
+                    Source = pack.PackIcon,
+                    Width = 34,
+                    Height = 34,
+                    Stretch = Stretch.UniformToFill
+                };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                thumbContent = img;
+            }
+            else
+            {
+                thumbContent = new TextBlock
+                {
+                    Text = pack.Name.Substring(0, Math.Min(2, pack.Name.Length)).ToUpperInvariant(),
+                    Foreground = _theme.TextBrush,
+                    FontSize = 13,
+                    FontWeight = FontWeights.Bold,
+                    HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+            }
+
+            var thumbBox = new Border
+            {
+                Width = 36,
+                Height = 36,
+                CornerRadius = new CornerRadius(7),
+                Background = IconWellBg,
+                BorderBrush = CardBorder,
+                BorderThickness = new Thickness(1),
+                ClipToBounds = true,
+                Child = thumbContent
+            };
+            Grid.SetColumn(thumbBox, 0);
+            grid.Children.Add(thumbBox);
+
+            var infoStack = new StackPanel
+            {
+                Margin = new Thickness(10, 0, 10, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            infoStack.Children.Add(new TextBlock
+            {
+                Text = pack.Name,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _theme.TextBrush
+            });
+            infoStack.Children.Add(new TextBlock
+            {
+                Text = pack.IsBuiltIn ? "Встроенная плоская тема" : "Пользовательская тема из themes/",
+                FontSize = 11,
+                Foreground = MutedBrush
+            });
+            Grid.SetColumn(infoStack, 1);
+            grid.Children.Add(infoStack);
+
+            if (isActive)
+            {
+                var activePill = new Border
+                {
+                    Background = FreezeBrush(0x2B, 0xF5, 0x9E, 0x0B),
+                    BorderBrush = FreezeBrush(0x66, 0xF5, 0x9E, 0x0B),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(8, 3, 8, 3),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = "Активна",
+                        FontSize = 11,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = AccentBrush
+                    }
+                };
+                Grid.SetColumn(activePill, 2);
+                grid.Children.Add(activePill);
+            }
+
+            card.Child = grid;
+
+            var packName = pack.Name;
+            card.MouseEnter += (_, _) =>
+            {
+                if (!isActive)
+                {
+                    card.Background = CardHoverBg;
+                    card.BorderBrush = FreezeBrush(0x45, 0x4D, 0x66);
+                }
+            };
+            card.MouseLeave += (_, _) =>
+            {
+                if (!isActive)
+                {
+                    card.Background = CardBg;
+                    card.BorderBrush = CardBorder;
+                }
+            };
+            card.MouseLeftButtonDown += (_, _) =>
+            {
+                _theme.ApplyTheme(packName);
+                _settings.Current.ActiveTheme = _theme.ActiveThemeName;
+                ActiveThemeBadgeText.Text = _theme.ActiveThemeName;
+                _settings.Save();
+                RebuildThemeCards();
+                RebuildDraggableActionCards();
+                RenderWheelPreview();
+            };
+
+            ThemeCardsPanel.Children.Add(card);
+        }
+    }
+
     private void RebuildDraggableActionCards()
     {
         DraggableActionsPanel.Children.Clear();
@@ -189,7 +339,7 @@ public partial class ConfigWindow : Window
                 Background = CardBg,
                 BorderBrush = CardBorder,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(9),
+                CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(11, 10, 12, 10),
                 Margin = new Thickness(0, 0, 0, 8),
                 Cursor = System.Windows.Input.Cursors.SizeAll
@@ -201,14 +351,12 @@ public partial class ConfigWindow : Window
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            // Subtle 6-dot drag grip
             var grip = new TextBlock
             {
                 Text = "⋮⋮",
                 FontSize = 12,
-                Foreground = FreezeBrush(0x52, 0x52, 0x60),
-                VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = System.Windows.HorizontalAlignment.Left
+                Foreground = FreezeBrush(0x55, 0x5D, 0x73),
+                VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(grip, 0);
             grid.Children.Add(grip);
@@ -252,7 +400,7 @@ public partial class ConfigWindow : Window
             {
                 Background = assignedIndex >= 0
                     ? FreezeBrush(0x2B, 0xF5, 0x9E, 0x0B)
-                    : FreezeBrush(0x27, 0x27, 0x2F),
+                    : FreezeBrush(0x25, 0x2A, 0x38),
                 BorderBrush = assignedIndex >= 0
                     ? FreezeBrush(0x66, 0xF5, 0x9E, 0x0B)
                     : CardBorder,
@@ -292,7 +440,6 @@ public partial class ConfigWindow : Window
                 _pendingDragSourceSlot = -1;
             };
 
-            // Click-to-assign when a petal is already selected on the wheel
             card.PreviewMouseLeftButtonUp += (_, _) =>
             {
                 if (_pendingDragActionId == actionId && _selectedSlotIndex >= 0 && _selectedSlotIndex < 8)
@@ -316,12 +463,126 @@ public partial class ConfigWindow : Window
                     data.SetData(DragActionFormat, actionId);
                     _pendingDragActionId = null;
                     DragDrop.DoDragDrop(card, data, System.Windows.DragDropEffects.Move);
-                    _dragHoverSlotIndex = -1;
-                    RenderWheelPreview();
+                    ClearDropHighlight();
                 }
             };
 
             DraggableActionsPanel.Children.Add(card);
+        }
+    }
+
+    /// <summary>
+    /// Computes which of the 8 radial petals (0..7) a canvas point lies over using polar coordinates.
+    /// Works identically for vector themes and custom drawn PNG petal themes.
+    /// </summary>
+    private int HitTestPetalIndex(System.Windows.Point pos)
+    {
+        var dx = pos.X - Center;
+        var dy = pos.Y - Center;
+        var dist = Math.Sqrt((dx * dx) + (dy * dy));
+
+        var cfg = _theme.Config;
+        if (dist < cfg.CenterCircleRadius * 0.7 || dist > cfg.PetalOuterRadius + 24.0)
+        {
+            return -1;
+        }
+
+        var angle = Math.Atan2(dy, dx) * 180.0 / Math.PI;
+        var shifted = ((angle + 90.0 + 22.5) % 360.0 + 360.0) % 360.0;
+        return (int)(shifted / 45.0) % 8;
+    }
+
+    private void WheelPreviewCanvas_DragOver(object sender, System.Windows.DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DragActionFormat))
+        {
+            e.Effects = System.Windows.DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+
+        var pos = e.GetPosition(WheelPreviewCanvas);
+        var hovered = HitTestPetalIndex(pos);
+        e.Effects = hovered >= 0 ? System.Windows.DragDropEffects.Move : System.Windows.DragDropEffects.None;
+
+        if (hovered != _dragHoverSlotIndex)
+        {
+            _dragHoverSlotIndex = hovered;
+            UpdateDropHighlightVisual();
+        }
+
+        e.Handled = true;
+    }
+
+    private void WheelPreviewCanvas_DragLeave(object sender, System.Windows.DragEventArgs e)
+    {
+        ClearDropHighlight();
+    }
+
+    private void WheelPreviewCanvas_Drop(object sender, System.Windows.DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DragActionFormat) &&
+            e.Data.GetData(DragActionFormat) is string droppedAction)
+        {
+            var pos = e.GetPosition(WheelPreviewCanvas);
+            var targetSlot = HitTestPetalIndex(pos);
+            if (targetSlot >= 0)
+            {
+                var sourceSlot = e.Data.GetDataPresent(DragSlotFormat)
+                    ? (int)e.Data.GetData(DragSlotFormat)
+                    : -1;
+                AssignActionToSlot(droppedAction, targetSlot, sourceSlot);
+            }
+        }
+
+        ClearDropHighlight();
+        e.Handled = true;
+    }
+
+    private void ClearDropHighlight()
+    {
+        _dragHoverSlotIndex = -1;
+        UpdateDropHighlightVisual();
+    }
+
+    private void UpdateDropHighlightVisual()
+    {
+        if (_dropHighlightPath == null)
+        {
+            return;
+        }
+
+        if (_dragHoverSlotIndex < 0)
+        {
+            _dropHighlightPath.Visibility = Visibility.Collapsed;
+            if (_centerPreviewLabel != null)
+            {
+                var slots = _settings.Current.MainMenuSlots;
+                _centerPreviewLabel.Text = _selectedSlotIndex >= 0
+                    ? GetActionShortTitle(slots[_selectedSlotIndex], _selectedSlotIndex)
+                    : _theme.ActiveThemeName;
+            }
+            return;
+        }
+
+        var cfg = _theme.Config;
+        var sectorAngle = 360.0 / 8.0;
+        var sweepAngle = sectorAngle - cfg.PetalGapDegrees;
+        var midAngle = -90.0 + (_dragHoverSlotIndex * sectorAngle);
+        var startAngle = midAngle - (sweepAngle / 2.0);
+        var endAngle = midAngle + (sweepAngle / 2.0);
+
+        _dropHighlightPath.Data = RadialGeometry.CreateAnnularSector(
+            Center,
+            cfg.PetalInnerRadius,
+            cfg.PetalOuterRadius,
+            startAngle,
+            endAngle);
+        _dropHighlightPath.Visibility = Visibility.Visible;
+
+        if (_centerPreviewLabel != null)
+        {
+            _centerPreviewLabel.Text = $"Слот #{_dragHoverSlotIndex + 1}";
         }
     }
 
@@ -341,14 +602,13 @@ public partial class ConfigWindow : Window
             var actionId = slots[slotIndex] ?? string.Empty;
             var isEmpty = string.IsNullOrEmpty(actionId);
             var isSelected = slotIndex == _selectedSlotIndex;
-            var isDropTarget = slotIndex == _dragHoverSlotIndex;
 
             var midAngle = -90.0 + (i * sectorAngle);
             var startAngle = midAngle - (sweepAngle / 2.0);
             var endAngle = midAngle + (sweepAngle / 2.0);
 
             var rad = midAngle * Math.PI / 180.0;
-            var popOffset = (isSelected || isDropTarget) ? Math.Min(7.0, cfg.SelectedPopOutDistance) : 0.0;
+            var popOffset = isSelected ? Math.Min(7.0, cfg.SelectedPopOutDistance) : 0.0;
             var petalContainer = new Canvas
             {
                 Width = CanvasSize,
@@ -356,44 +616,14 @@ public partial class ConfigWindow : Window
                 Background = System.Windows.Media.Brushes.Transparent,
                 RenderTransform = new TranslateTransform(Math.Cos(rad) * popOffset, Math.Sin(rad) * popOffset)
             };
-            System.Windows.Controls.Panel.SetZIndex(petalContainer, (isSelected || isDropTarget) ? 2 : 0);
+            System.Windows.Controls.Panel.SetZIndex(petalContainer, isSelected ? 2 : 0);
 
-            SolidColorBrush fill;
-            SolidColorBrush stroke;
-            SolidColorBrush fg;
-            double thickness;
+            var fill = isSelected ? _theme.ActiveSurfaceBrush : (isEmpty ? _theme.DimSurfaceBrush : _theme.SurfaceBrush);
+            var stroke = isSelected ? _theme.ActiveBorderBrush : (isEmpty ? _theme.DimBorderBrush : _theme.BorderBrush);
+            var fg = isSelected ? _theme.ActiveTextBrush : (isEmpty ? _theme.MutedTextBrush : _theme.TextBrush);
+            var thickness = isSelected ? cfg.ActiveBorderThickness : (isEmpty ? Math.Max(0.75, cfg.BorderThickness - 0.25) : cfg.BorderThickness);
 
-            if (isDropTarget)
-            {
-                fill = _theme.ConfirmBrush;
-                stroke = _theme.ActiveBorderBrush;
-                fg = _theme.ActiveTextBrush;
-                thickness = 2.4;
-            }
-            else if (isSelected)
-            {
-                fill = _theme.ActiveSurfaceBrush;
-                stroke = _theme.ActiveBorderBrush;
-                fg = _theme.ActiveTextBrush;
-                thickness = cfg.ActiveBorderThickness;
-            }
-            else if (isEmpty)
-            {
-                fill = _theme.DimSurfaceBrush;
-                stroke = _theme.DimBorderBrush;
-                fg = _theme.MutedTextBrush;
-                thickness = Math.Max(0.75, cfg.BorderThickness - 0.25);
-            }
-            else
-            {
-                fill = _theme.SurfaceBrush;
-                stroke = _theme.BorderBrush;
-                fg = _theme.TextBrush;
-                thickness = cfg.BorderThickness;
-            }
-
-            // 1. Render actual custom theme petal artwork when present (e.g. JungleRoses vines/roses!)
-            var customPetal = _theme.GetCustomPetalImage(slotIndex, isSelected || isDropTarget, out var shouldRotate);
+            var customPetal = _theme.GetCustomPetalImage(slotIndex, isSelected, out var shouldRotate);
             if (customPetal != null)
             {
                 var customImg = new System.Windows.Controls.Image
@@ -402,39 +632,12 @@ public partial class ConfigWindow : Window
                     Width = CanvasSize,
                     Height = CanvasSize,
                     Stretch = Stretch.Uniform,
-                    Opacity = isEmpty && !isSelected && !isDropTarget ? 0.55 : 1.0,
+                    Opacity = isEmpty && !isSelected ? 0.55 : 1.0,
                     IsHitTestVisible = false,
                     RenderTransform = new RotateTransform(shouldRotate ? (midAngle + 90.0) : 0.0, Center, Center)
                 };
                 RenderOptions.SetBitmapScalingMode(customImg, BitmapScalingMode.HighQuality);
                 petalContainer.Children.Add(customImg);
-            }
-
-            // 2. Vector sector path (visible for vector themes, transparent hit-target or drop-tint for custom PNG themes)
-            SolidColorBrush pathFill;
-            SolidColorBrush pathStroke;
-            double pathThickness;
-            if (customPetal != null)
-            {
-                if (isDropTarget)
-                {
-                    var c = _theme.ConfirmBrush.Color;
-                    pathFill = FreezeBrush(0x90, c.R, c.G, c.B);
-                    pathStroke = _theme.ConfirmBrush;
-                    pathThickness = 2.4;
-                }
-                else
-                {
-                    pathFill = System.Windows.Media.Brushes.Transparent;
-                    pathStroke = System.Windows.Media.Brushes.Transparent;
-                    pathThickness = 0;
-                }
-            }
-            else
-            {
-                pathFill = fill;
-                pathStroke = stroke;
-                pathThickness = thickness;
             }
 
             var petalPath = new Path
@@ -445,11 +648,10 @@ public partial class ConfigWindow : Window
                     cfg.PetalOuterRadius,
                     startAngle,
                     endAngle),
-                Fill = pathFill,
-                Stroke = pathStroke,
-                StrokeThickness = pathThickness,
+                Fill = customPetal != null ? FreezeBrush(0x01, 0x00, 0x00, 0x00) : fill,
+                Stroke = customPetal != null ? System.Windows.Media.Brushes.Transparent : stroke,
+                StrokeThickness = customPetal != null ? 0 : thickness,
                 StrokeLineJoin = PenLineJoin.Round,
-                AllowDrop = true,
                 Cursor = isEmpty ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.SizeAll
             };
 
@@ -484,56 +686,13 @@ public partial class ConfigWindow : Window
                     data.SetData(DragSlotFormat, slotIndex);
                     _pendingDragActionId = null;
                     _pendingDragSourceSlot = -1;
-                    DragDrop.DoDragDrop(petalPath, data, System.Windows.DragDropEffects.Move);
-                    _dragHoverSlotIndex = -1;
-                    RenderWheelPreview();
+                    DragDrop.DoDragDrop(WheelPreviewCanvas, data, System.Windows.DragDropEffects.Move);
+                    ClearDropHighlight();
                 }
-            };
-
-            petalPath.DragEnter += (_, e) =>
-            {
-                if (e.Data.GetDataPresent(DragActionFormat))
-                {
-                    e.Effects = System.Windows.DragDropEffects.Move;
-                    if (_dragHoverSlotIndex != slotIndex)
-                    {
-                        _dragHoverSlotIndex = slotIndex;
-                        RenderWheelPreview();
-                    }
-                }
-                else
-                {
-                    e.Effects = System.Windows.DragDropEffects.None;
-                }
-                e.Handled = true;
-            };
-
-            petalPath.DragOver += (_, e) =>
-            {
-                e.Effects = e.Data.GetDataPresent(DragActionFormat)
-                    ? System.Windows.DragDropEffects.Move
-                    : System.Windows.DragDropEffects.None;
-                e.Handled = true;
-            };
-
-            petalPath.Drop += (_, e) =>
-            {
-                if (e.Data.GetDataPresent(DragActionFormat) &&
-                    e.Data.GetData(DragActionFormat) is string droppedAction)
-                {
-                    var sourceSlot = e.Data.GetDataPresent(DragSlotFormat)
-                        ? (int)e.Data.GetData(DragSlotFormat)
-                        : -1;
-                    AssignActionToSlot(droppedAction, slotIndex, sourceSlot);
-                }
-
-                _dragHoverSlotIndex = -1;
-                e.Handled = true;
             };
 
             petalContainer.Children.Add(petalPath);
 
-            // 3. Petal icon or slot number
             var contentCenter = RadialGeometry.PolarToCartesian(
                 Center,
                 (cfg.PetalInnerRadius + cfg.PetalOuterRadius) / 2.0,
@@ -570,7 +729,21 @@ public partial class ConfigWindow : Window
             WheelPreviewCanvas.Children.Add(petalContainer);
         }
 
-        // 4. Center circle (uses CustomCenterImage when active theme provides center.png!)
+        // Persistent non-destructive green drop highlight overlay (ZIndex = 4)
+        var confirmColor = _theme.ConfirmBrush.Color;
+        _dropHighlightPath = new Path
+        {
+            Fill = FreezeBrush(0x88, confirmColor.R, confirmColor.G, confirmColor.B),
+            Stroke = _theme.ConfirmBrush,
+            StrokeThickness = 2.5,
+            StrokeLineJoin = PenLineJoin.Round,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed
+        };
+        System.Windows.Controls.Panel.SetZIndex(_dropHighlightPath, 4);
+        WheelPreviewCanvas.Children.Add(_dropHighlightPath);
+
+        // Center circle (uses CustomCenterImage when active theme provides center.png)
         var centerR = cfg.CenterCircleRadius;
         var diameter = centerR * 2.0;
         var centerContainer = new Canvas
@@ -610,23 +783,15 @@ public partial class ConfigWindow : Window
             centerContainer.Children.Add(centerCircle);
         }
 
-        var centerGrid = new Grid
-        {
-            Width = diameter,
-            Height = diameter
-        };
+        var centerGrid = new Grid { Width = diameter, Height = diameter };
         Canvas.SetLeft(centerGrid, Center - centerR);
         Canvas.SetTop(centerGrid, Center - centerR);
 
-        var centerLabel = _dragHoverSlotIndex >= 0
-            ? $"Слот {_dragHoverSlotIndex + 1}"
-            : _selectedSlotIndex >= 0
-                ? GetActionShortTitle(slots[_selectedSlotIndex], _selectedSlotIndex)
-                : _theme.ActiveThemeName;
-
-        centerGrid.Children.Add(new TextBlock
+        _centerPreviewLabel = new TextBlock
         {
-            Text = centerLabel,
+            Text = _selectedSlotIndex >= 0
+                ? GetActionShortTitle(slots[_selectedSlotIndex], _selectedSlotIndex)
+                : _theme.ActiveThemeName,
             Foreground = _theme.TextBrush,
             FontFamily = _theme.UiFont,
             FontSize = cfg.CenterTitleFontSize,
@@ -636,12 +801,13 @@ public partial class ConfigWindow : Window
             HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             MaxWidth = diameter - 14
-        });
-
+        };
+        centerGrid.Children.Add(_centerPreviewLabel);
         centerContainer.Children.Add(centerGrid);
         WheelPreviewCanvas.Children.Add(centerContainer);
 
         UpdateSelectedSlotBar();
+        UpdateDropHighlightVisual();
     }
 
     private void AssignActionToSlot(string actionId, int targetSlot, int sourceSlot)
@@ -675,8 +841,8 @@ public partial class ConfigWindow : Window
     {
         if (_selectedSlotIndex < 0 || _selectedSlotIndex >= 8)
         {
-            SelectedSlotHeaderText.Text = "Нажми на лепесток или перетащи кнопку";
-            SelectedSlotHintText.Text = "Клик по лепестку + клик по кнопке справа тоже работает";
+            SelectedSlotHeaderText.Text = "Выбери лепесток или перетащи кнопку";
+            SelectedSlotHintText.Text = "Работает и перетаскивание, и клик по лепестку + клик справа";
             ClearSlotBtn.IsEnabled = false;
             return;
         }
@@ -684,7 +850,7 @@ public partial class ConfigWindow : Window
         var actionId = _settings.Current.MainMenuSlots[_selectedSlotIndex];
         SelectedSlotHeaderText.Text = $"Лепесток #{_selectedSlotIndex + 1} — {GetActionTitle(actionId, _selectedSlotIndex)}";
         SelectedSlotHintText.Text = string.IsNullOrEmpty(actionId)
-            ? "Выбери кнопку справа или перетащи её сюда"
+            ? "Перетащи кнопку справа сюда или просто кликни по ней"
             : "Перетащи этот лепесток на другой слот или нажми «Очистить»";
         ClearSlotBtn.IsEnabled = !string.IsNullOrEmpty(actionId);
     }
@@ -693,7 +859,7 @@ public partial class ConfigWindow : Window
     {
         if (string.IsNullOrWhiteSpace(actionId))
         {
-            return $"Пустой слот";
+            return "Пустой слот";
         }
 
         var found = Array.Find(AvailableActions, a => string.Equals(a.Id, actionId, StringComparison.OrdinalIgnoreCase));
@@ -713,14 +879,14 @@ public partial class ConfigWindow : Window
 
     private void MainTab_Changed(object sender, RoutedEventArgs e)
     {
-        if (LayoutTabPanel == null || SettingsTabPanel == null)
+        if (LayoutTabPanel == null || ThemesTabPanel == null || SettingsTabPanel == null)
         {
             return;
         }
 
-        var isLayout = TabLayoutRadio.IsChecked == true;
-        LayoutTabPanel.Visibility = isLayout ? Visibility.Visible : Visibility.Collapsed;
-        SettingsTabPanel.Visibility = isLayout ? Visibility.Collapsed : Visibility.Visible;
+        LayoutTabPanel.Visibility = TabLayoutRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        ThemesTabPanel.Visibility = TabThemesRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        SettingsTabPanel.Visibility = TabSettingsRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void MinimizeBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -765,21 +931,6 @@ public partial class ConfigWindow : Window
         UpdateTriggerHint(mode);
         _settings.Current.OpenTriggerMode = mode;
         _settings.Save();
-    }
-
-    private void ThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_isSyncingControls || ThemeCombo.SelectedItem is not string themeName)
-        {
-            return;
-        }
-
-        _theme.ApplyTheme(themeName);
-        _settings.Current.ActiveTheme = _theme.ActiveThemeName;
-        ActiveThemeBadgeText.Text = _theme.ActiveThemeName;
-        _settings.Save();
-        RebuildDraggableActionCards();
-        RenderWheelPreview();
     }
 
     private void VolumeStepSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -839,6 +990,7 @@ public partial class ConfigWindow : Window
     {
         _theme.Reload();
         SyncControlsFromSettings();
+        RebuildThemeCards();
         RebuildDraggableActionCards();
         RenderWheelPreview();
     }
