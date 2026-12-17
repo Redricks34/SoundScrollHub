@@ -108,6 +108,7 @@ public partial class RadialMenuWindow : Window
     private TextBlock? _centerTitleBlock;
     private TextBlock? _centerSubtitleBlock;
     private bool _isClosing;
+    private bool _isSwitchingMenu;
     private int _transitionGeneration;
 
     // Volume mixer state
@@ -176,6 +177,7 @@ public partial class RadialMenuWindow : Window
         _activeApp = null;
         _pageDirection = PageScrollDirection.None;
         _isClosing = false;
+        _isSwitchingMenu = false;
         _transitionGeneration++;
         StopPinFollowTimer();
         DisarmBackConfirmation();
@@ -193,6 +195,7 @@ public partial class RadialMenuWindow : Window
     {
         StopPinFollowTimer();
         DisarmBackConfirmation();
+        _isSwitchingMenu = false;
 
         if (!IsVisible || _isClosing)
         {
@@ -208,6 +211,137 @@ public partial class RadialMenuWindow : Window
         _isClosing = true;
         var gen = ++_transitionGeneration;
         PlayCloseAnimation(gen);
+    }
+
+    /// <summary>
+    /// Keeps the center circle anchored while tucking current petals inward,
+    /// swaps to the next menu state, and fans out the new petals 1 -> 8.
+    /// </summary>
+    private void TransitionToView(Action applyNextState, bool fanOutNewPetals = true)
+    {
+        var hasCurrentPetals = _petalSlots.Any(s => s != null);
+        if (!SystemParameters.ClientAreaAnimation || !IsVisible)
+        {
+            applyNextState();
+            RenderCurrentView();
+            return;
+        }
+
+        var gen = ++_transitionGeneration;
+
+        if (!hasCurrentPetals)
+        {
+            // Coming from a circular dial (no petals to tuck): swap immediately and fan out new petals.
+            _isSwitchingMenu = false;
+            applyNextState();
+            RenderCurrentView();
+            if (fanOutNewPetals)
+            {
+                PlayPetalsFanOutOnly();
+            }
+            return;
+        }
+
+        _isSwitchingMenu = true;
+        var tuckDuration = new Duration(TimeSpan.FromMilliseconds(75));
+        var fadeDuration = new Duration(TimeSpan.FromMilliseconds(65));
+        DoubleAnimation? completionDriver = null;
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var slot = _petalSlots[i];
+            if (slot == null)
+            {
+                continue;
+            }
+
+            var toX = -slot.UnitX * PetalTuckDistance;
+            var toY = -slot.UnitY * PetalTuckDistance;
+
+            var xAnim = new DoubleAnimation(toX, tuckDuration) { EasingFunction = PetalTuckEase };
+            if (completionDriver == null)
+            {
+                completionDriver = xAnim;
+            }
+
+            slot.Transform.BeginAnimation(TranslateTransform.XProperty, xAnim);
+            slot.Transform.BeginAnimation(
+                TranslateTransform.YProperty,
+                new DoubleAnimation(toY, tuckDuration) { EasingFunction = PetalTuckEase });
+            slot.Container.BeginAnimation(
+                OpacityProperty,
+                new DoubleAnimation(0.0, fadeDuration) { EasingFunction = PetalTuckEase });
+        }
+
+        if (completionDriver == null)
+        {
+            _isSwitchingMenu = false;
+            applyNextState();
+            RenderCurrentView();
+            if (fanOutNewPetals)
+            {
+                PlayPetalsFanOutOnly();
+            }
+            return;
+        }
+
+        completionDriver.Completed += (_, _) =>
+        {
+            if (gen != _transitionGeneration || _isClosing || !IsVisible)
+            {
+                return;
+            }
+
+            _isSwitchingMenu = false;
+            applyNextState();
+            RenderCurrentView();
+            if (fanOutNewPetals)
+            {
+                PlayPetalsFanOutOnly();
+            }
+        };
+    }
+
+    private void PlayPetalsFanOutOnly()
+    {
+        if (!SystemParameters.ClientAreaAnimation)
+        {
+            return;
+        }
+
+        const double staggerMs = 14.0;
+        var slideDuration = new Duration(TimeSpan.FromMilliseconds(85));
+        var fadeDuration = new Duration(TimeSpan.FromMilliseconds(55));
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var slot = _petalSlots[i];
+            if (slot == null)
+            {
+                continue;
+            }
+
+            var delay = TimeSpan.FromMilliseconds(i * staggerMs);
+            var fromX = -slot.UnitX * PetalTuckDistance;
+            var fromY = -slot.UnitY * PetalTuckDistance;
+            var toOffset = i == _selectedIndex ? SelectedPopOutDistance : 0.0;
+            var toX = slot.UnitX * toOffset;
+            var toY = slot.UnitY * toOffset;
+
+            slot.Container.Opacity = 0.0;
+            slot.Transform.X = fromX;
+            slot.Transform.Y = fromY;
+
+            slot.Container.BeginAnimation(
+                OpacityProperty,
+                new DoubleAnimation(0.0, 1.0, fadeDuration) { BeginTime = delay, EasingFunction = PetalSlideEase });
+            slot.Transform.BeginAnimation(
+                TranslateTransform.XProperty,
+                new DoubleAnimation(fromX, toX, slideDuration) { BeginTime = delay, EasingFunction = PetalSlideEase });
+            slot.Transform.BeginAnimation(
+                TranslateTransform.YProperty,
+                new DoubleAnimation(fromY, toY, slideDuration) { BeginTime = delay, EasingFunction = PetalSlideEase });
+        }
     }
 
     private void PlayOpenAnimation()
@@ -349,7 +483,7 @@ public partial class RadialMenuWindow : Window
 
     public void HandleRotate(int delta)
     {
-        if (!IsVisible)
+        if (!IsVisible || _isClosing || _isSwitchingMenu)
         {
             return;
         }
@@ -439,7 +573,7 @@ public partial class RadialMenuWindow : Window
 
     public void HandleConfirmPress()
     {
-        if (!IsVisible)
+        if (!IsVisible || _isClosing || _isSwitchingMenu)
         {
             return;
         }
@@ -523,9 +657,11 @@ public partial class RadialMenuWindow : Window
                 break;
 
             case MenuViewMode.SettingsMenu:
-                _mode = MenuViewMode.MainMenu;
-                _selectedIndex = SettingsPetalIndex;
-                RenderCurrentView();
+                TransitionToView(() =>
+                {
+                    _mode = MenuViewMode.MainMenu;
+                    _selectedIndex = SettingsPetalIndex;
+                });
                 break;
 
             default:
@@ -536,15 +672,17 @@ public partial class RadialMenuWindow : Window
 
     private void EnterMixerAppsMode()
     {
-        _currentPage = 0;
-        _pageDirection = PageScrollDirection.None;
-        _activeApp = null;
-        DisarmBackConfirmation();
+        TransitionToView(() =>
+        {
+            _currentPage = 0;
+            _pageDirection = PageScrollDirection.None;
+            _activeApp = null;
+            DisarmBackConfirmation();
 
-        _mode = MenuViewMode.MixerApps;
-        _isLoadingApps = true;
-        _selectedIndex = _audioApps.Count > 0 ? 0 : BackPetalIndex;
-        RenderCurrentView();
+            _mode = MenuViewMode.MixerApps;
+            _isLoadingApps = true;
+            _selectedIndex = _audioApps.Count > 0 ? 0 : BackPetalIndex;
+        });
 
         RefreshAudioAppsAsync(keepKey: null);
     }
@@ -552,10 +690,12 @@ public partial class RadialMenuWindow : Window
     private void ReturnToMixerAppsFromDial()
     {
         var previousKey = _activeApp?.Key;
-        _activeApp = null;
-        _mode = MenuViewMode.MixerApps;
-        DisarmBackConfirmation();
-        RenderCurrentView();
+        TransitionToView(() =>
+        {
+            _activeApp = null;
+            _mode = MenuViewMode.MixerApps;
+            DisarmBackConfirmation();
+        });
 
         RefreshAudioAppsAsync(keepKey: previousKey);
     }
@@ -602,7 +742,7 @@ public partial class RadialMenuWindow : Window
                     _selectedIndex = 0;
                 }
 
-                if (IsVisible)
+                if (IsVisible && !_isClosing && !_isSwitchingMenu)
                 {
                     RenderCurrentView();
                 }
@@ -617,10 +757,12 @@ public partial class RadialMenuWindow : Window
             if (_backArmed)
             {
                 DisarmBackConfirmation();
-                _mode = MenuViewMode.MainMenu;
-                _selectedIndex = 0;
-                _pageDirection = PageScrollDirection.None;
-                RenderCurrentView();
+                TransitionToView(() =>
+                {
+                    _mode = MenuViewMode.MainMenu;
+                    _selectedIndex = 0;
+                    _pageDirection = PageScrollDirection.None;
+                });
             }
             else
             {
@@ -653,9 +795,11 @@ public partial class RadialMenuWindow : Window
         var app = GetAppAtPetalIndex(_selectedIndex);
         if (app != null)
         {
-            _activeApp = app;
-            _mode = MenuViewMode.AppVolumeAdjust;
-            RenderCurrentView();
+            TransitionToView(() =>
+            {
+                _activeApp = app;
+                _mode = MenuViewMode.AppVolumeAdjust;
+            }, fanOutNewPetals: false);
             return;
         }
 
@@ -716,36 +860,46 @@ public partial class RadialMenuWindow : Window
     private void EnterSettingsMenu(int selectedIndex = 0)
     {
         StopPinFollowTimer();
-        _mode = MenuViewMode.SettingsMenu;
-        _selectedIndex = selectedIndex;
-        RenderCurrentView();
+        TransitionToView(() =>
+        {
+            _mode = MenuViewMode.SettingsMenu;
+            _selectedIndex = selectedIndex;
+        });
     }
 
     private void HandleSettingsMenuConfirm()
     {
         if (_selectedIndex == 0)
         {
-            _mode = MenuViewMode.PositionSettings;
-            _selectedIndex = _settingsService.Current.PositionMode == MenuPositionMode.Pinned ? 0 : 1;
-            RenderCurrentView();
+            TransitionToView(() =>
+            {
+                _mode = MenuViewMode.PositionSettings;
+                _selectedIndex = _settingsService.Current.PositionMode == MenuPositionMode.Pinned ? 0 : 1;
+            });
         }
         else if (_selectedIndex == 1)
         {
-            _mode = MenuViewMode.AutostartSettings;
-            _selectedIndex = 0;
-            RenderCurrentView();
+            TransitionToView(() =>
+            {
+                _mode = MenuViewMode.AutostartSettings;
+                _selectedIndex = 0;
+            });
         }
         else if (_selectedIndex == 2)
         {
-            _pendingVolumeStep = Math.Clamp(_settingsService.Current.VolumeStepPercent, 1, 100);
-            _mode = MenuViewMode.VolumeStepAdjust;
-            RenderCurrentView();
+            TransitionToView(() =>
+            {
+                _pendingVolumeStep = Math.Clamp(_settingsService.Current.VolumeStepPercent, 1, 100);
+                _mode = MenuViewMode.VolumeStepAdjust;
+            }, fanOutNewPetals: false);
         }
         else if (_selectedIndex == BackPetalIndex)
         {
-            _mode = MenuViewMode.MainMenu;
-            _selectedIndex = SettingsPetalIndex;
-            RenderCurrentView();
+            TransitionToView(() =>
+            {
+                _mode = MenuViewMode.MainMenu;
+                _selectedIndex = SettingsPetalIndex;
+            });
         }
     }
 
@@ -871,6 +1025,7 @@ public partial class RadialMenuWindow : Window
         StopPinFollowTimer();
         _selectedIndex = 0;
         RenderCurrentView();
+        PlayPetalsFanOutOnly();
     }
 
     private void HandlePinPickerConfirm()
@@ -898,11 +1053,13 @@ public partial class RadialMenuWindow : Window
     private void CancelPinPicker()
     {
         StopPinFollowTimer();
-        Left = _restoreLeft;
-        Top = _restoreTop;
-        _mode = MenuViewMode.PositionSettings;
-        _selectedIndex = 0;
-        RenderCurrentView();
+        TransitionToView(() =>
+        {
+            Left = _restoreLeft;
+            Top = _restoreTop;
+            _mode = MenuViewMode.PositionSettings;
+            _selectedIndex = 0;
+        });
     }
 
     private void StopPinFollowTimer()
