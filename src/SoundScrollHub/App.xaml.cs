@@ -123,7 +123,8 @@ public partial class App : System.Windows.Application
         var contextMenu = new Forms.ContextMenuStrip();
         contextMenu.Items.Add("Toggle Menu", null, (_, _) => ToggleMenu());
         contextMenu.Items.Add(new Forms.ToolStripSeparator());
-        contextMenu.Items.Add("Open Theme Folder", null, (_, _) => OpenThemeFolder());
+        contextMenu.Items.Add("Open Themes Folder", null, (_, _) => OpenThemesFolder());
+        contextMenu.Items.Add("Create Template Theme", null, (_, _) => CreateTemplateTheme());
         contextMenu.Items.Add("Reload Theme", null, (_, _) => _radialMenu?.ReloadTheme());
         contextMenu.Items.Add(new Forms.ToolStripSeparator());
 
@@ -155,9 +156,9 @@ public partial class App : System.Windows.Application
         _trayIcon.DoubleClick += (_, _) => ToggleMenu();
     }
 
-    private void OpenThemeFolder()
+    private void OpenThemesFolder()
     {
-        var dir = _radialMenu?.Theme.ThemeDirectory;
+        var dir = _radialMenu?.Theme.ThemesRootDirectory;
         if (string.IsNullOrWhiteSpace(dir))
         {
             return;
@@ -174,6 +175,28 @@ public partial class App : System.Windows.Application
         catch
         {
             // Ignore explorer launch errors.
+        }
+    }
+
+    private void CreateTemplateTheme()
+    {
+        if (_radialMenu == null)
+        {
+            return;
+        }
+
+        try
+        {
+            var createdDir = _radialMenu.Theme.CreateTemplatePack();
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = createdDir,
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+            // Ignore filesystem/explorer errors.
         }
     }
 

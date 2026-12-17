@@ -59,6 +59,7 @@ public sealed class IconProvider
             "power" => CreatePowerIcon(vectorBrush, size),
             "shield" => CreateShieldIcon(vectorBrush, size),
             "step" => CreateStepDialIcon(vectorBrush, size),
+            "theme" => CreateThemeIcon(vectorBrush, size),
             "back" => CreateBackSymbol(vectorBrush, size),
             _ => CreateFallbackText(iconName, vectorBrush, size)
         };
@@ -346,6 +347,33 @@ public sealed class IconProvider
         Canvas.SetLeft(bar3, 16.4);
         Canvas.SetTop(bar3, 5.0);
         canvas.Children.Add(bar3);
+
+        return WrapIcon(canvas, size);
+    }
+
+    private static Viewbox CreateThemeIcon(SolidColorBrush brush, double size)
+    {
+        var canvas = new Canvas { Width = 24, Height = 24 };
+
+        // Minimalist layered swatch / palette icon
+        var palette = new Path
+        {
+            Data = Geometry.Parse("M 12,3 C 7,3 3,7 3,12 C 3,17 7,21 12,21 C 13.4,21 14.4,20 14.4,18.8 C 14.4,18.2 14.2,17.7 13.8,17.3 C 13.5,16.9 13.3,16.5 13.3,16 C 13.3,14.9 14.2,14 15.3,14 L 17.5,14 C 19.5,14 21,12.5 21,10.5 C 21,6.2 17,3 12,3 Z"),
+            Stroke = brush,
+            StrokeThickness = 2.0,
+            StrokeLineJoin = PenLineJoin.Round,
+            Fill = System.Windows.Media.Brushes.Transparent
+        };
+        canvas.Children.Add(palette);
+
+        var dots = new (double x, double y)[] { (8.2, 10.2), (10.8, 7.2), (14.8, 7.8) };
+        foreach (var (x, y) in dots)
+        {
+            var dot = new Ellipse { Width = 2.6, Height = 2.6, Fill = brush };
+            Canvas.SetLeft(dot, x - 1.3);
+            Canvas.SetTop(dot, y - 1.3);
+            canvas.Children.Add(dot);
+        }
 
         return WrapIcon(canvas, size);
     }

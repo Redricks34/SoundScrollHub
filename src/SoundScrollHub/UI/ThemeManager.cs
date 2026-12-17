@@ -7,8 +7,8 @@ using System.Windows.Media.Imaging;
 namespace SoundScrollHub.UI;
 
 /// <summary>
-/// Serializable theme definition saved to %AppData%\SoundScrollHub\theme\theme.json.
-/// Users can edit colors, fonts, geometry, animation timings, and custom petal/center PNGs without recompiling.
+/// Serializable theme definition inside a resource pack: themes/<PackName>/theme.json.
+/// Any omitted property falls back to the built-in Default theme.
 /// </summary>
 public sealed class ThemeConfig
 {
@@ -50,12 +50,17 @@ public sealed class ThemeConfig
     public double CloseStaggerMs { get; set; } = 14.0;
 }
 
+public sealed record ThemePackInfo(string Name, bool IsBuiltIn, ImageSource? PackIcon);
+
 /// <summary>
-/// Loads and caches resolved WPF brushes, fonts, and optional custom drawn petal/center images
-/// from %AppData%\SoundScrollHub\theme\.
+/// Minecraft resource-pack style theme manager.
+/// Discovers theme packs as subfolders inside the local "themes/" directory.
+/// Each pack can override theme.json, icons/*.png, petals/*.png, and pack.png.
 /// </summary>
 public sealed class ThemeManager
 {
+    public const string DefaultThemeName = "Default";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -65,10 +70,11 @@ public sealed class ThemeManager
 
     private static readonly string[] ImageExtensions = { ".png", ".jpg", ".jpeg", ".bmp" };
 
-    public string ThemeDirectory { get; }
-    public string IconsDirectory { get; }
-    public string PetalsDirectory { get; }
-    public string ThemeFilePath { get; }
+    public string ThemesRootDirectory { get; }
+    public string ActiveThemeName { get; private set; } = DefaultThemeName;
+    public string? ActivePackDirectory { get; private set; }
+    public string? IconsDirectory => ActivePackDirectory != null ? Path.Combine(ActivePackDirectory, "icons") : null;
+    public string? PetalsDirectory => ActivePackDirectory != null ? Path.Combine(ActivePackDirectory, "petals") : null;
 
     public ThemeConfig Config { get; private set; } = new();
 
@@ -88,7 +94,7 @@ public sealed class ThemeManager
     public System.Windows.Media.FontFamily UiFont { get; private set; } = null!;
     public System.Windows.Media.FontFamily SymbolFont { get; } = new("Segoe UI Symbol");
 
-    // Optional user-drawn custom petal and center images (loaded from theme/petals/)
+    // Optional user-drawn custom petal and center images (loaded from themes/<Pack>/petals/)
     public ImageSource? CustomPetalImage { get; private set; }
     public ImageSource? CustomPetalActiveImage { get; private set; }
     public ImageSource? CustomCenterImage { get; private set; }
@@ -97,22 +103,88 @@ public sealed class ThemeManager
 
     public event Action? ThemeReloaded;
 
-    public ThemeManager()
+    public ThemeManager(string? initialThemeName = null)
     {
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        ThemeDirectory = Path.Combine(appData, "SoundScrollHub", "theme");
-        IconsDirectory = Path.Combine(ThemeDirectory, "icons");
-        PetalsDirectory = Path.Combine(ThemeDirectory, "petals");
-        ThemeFilePath = Path.Combine(ThemeDirectory, "theme.json");
+        ThemesRootDirectory = ResolveThemesRootDirectory();
+        EnsureThemesRootExists();
+        ApplyTheme(string.IsNullOrWhiteSpace(initialThemeName) ? DefaultThemeName : initialThemeName);
+    }
 
-        EnsureThemeDirectoriesAndDefaultFile();
+    public List<ThemePackInfo> GetAvailableThemePacks()
+    {
+        EnsureThemesRootExists();
+        var packs = new List<ThemePackInfo>
+        {
+            new(DefaultThemeName, IsBuiltIn: true, PackIcon: null)
+        };
+
+        try
+        {
+            foreach (var dir in Directory.GetDirectories(ThemesRootDirectory))
+            {
+                var name = Path.GetFileName(dir);
+                if (string.IsNullOrWhiteSpace(name) ||
+                    name.StartsWith(".", StringComparison.Ordinal) ||
+                    string.Equals(name, DefaultThemeName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var packIconPath = FindAssetFile(dir, "pack") ?? FindAssetFile(dir, "icon");
+                var packIcon = packIconPath != null ? LoadImageUnblocked(packIconPath) : null;
+                packs.Add(new ThemePackInfo(name, IsBuiltIn: false, PackIcon: packIcon));
+            }
+        }
+        catch
+        {
+            // Ignore directory enumeration errors gracefully.
+        }
+
+        return packs
+            .OrderBy(p => p.IsBuiltIn ? 0 : 1)
+            .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public void ApplyTheme(string themeName)
+    {
+        EnsureThemesRootExists();
+
+        if (string.IsNullOrWhiteSpace(themeName) ||
+            string.Equals(themeName, DefaultThemeName, StringComparison.OrdinalIgnoreCase))
+        {
+            ActiveThemeName = DefaultThemeName;
+            ActivePackDirectory = null;
+        }
+        else
+        {
+            var candidateDir = Path.Combine(ThemesRootDirectory, themeName);
+            if (Directory.Exists(candidateDir))
+            {
+                ActiveThemeName = Path.GetFileName(candidateDir);
+                ActivePackDirectory = candidateDir;
+            }
+            else
+            {
+                ActiveThemeName = DefaultThemeName;
+                ActivePackDirectory = null;
+            }
+        }
+
         Reload();
     }
 
     public void Reload()
     {
-        EnsureThemeDirectoriesAndDefaultFile();
-        Config = LoadConfig();
+        EnsureThemesRootExists();
+
+        if (ActivePackDirectory != null && !Directory.Exists(ActivePackDirectory))
+        {
+            ActiveThemeName = DefaultThemeName;
+            ActivePackDirectory = null;
+        }
+
+        Config = LoadConfigFromActivePack();
         ClampConfig(Config);
 
         SurfaceBrush = ParseBrush(Config.SurfaceColor, "#EB18181B");
@@ -138,9 +210,32 @@ public sealed class ThemeManager
     }
 
     /// <summary>
-    /// Returns a custom drawn image for petal index (0..7) if present in theme/petals/.
-    /// Supports both per-slot images (petal_1.png..petal_8.png / petal_1_active.png)
-    /// and a shared rotated petal image (petal.png / petal_active.png).
+    /// Creates a starter template resource pack inside themes/ with default theme.json, icons/, and petals/.
+    /// </summary>
+    public string CreateTemplatePack(string packName = "MyTheme")
+    {
+        EnsureThemesRootExists();
+        var targetDir = Path.Combine(ThemesRootDirectory, packName);
+        var suffix = 2;
+        while (Directory.Exists(targetDir))
+        {
+            targetDir = Path.Combine(ThemesRootDirectory, $"{packName}{suffix}");
+            suffix++;
+        }
+
+        Directory.CreateDirectory(targetDir);
+        Directory.CreateDirectory(Path.Combine(targetDir, "icons"));
+        Directory.CreateDirectory(Path.Combine(targetDir, "petals"));
+
+        var themeJsonPath = Path.Combine(targetDir, "theme.json");
+        var defaultJson = JsonSerializer.Serialize(new ThemeConfig(), JsonOptions);
+        File.WriteAllText(themeJsonPath, defaultJson);
+
+        return targetDir;
+    }
+
+    /// <summary>
+    /// Returns a custom drawn image for petal index (0..7) if present in the active pack's petals/ folder.
     /// </summary>
     public ImageSource? GetCustomPetalImage(int index, bool isSelected, out bool shouldRotateToSlot)
     {
@@ -200,9 +295,9 @@ public sealed class ThemeManager
         }
     }
 
-    public string? FindAssetFile(string directory, string baseName)
+    public string? FindAssetFile(string? directory, string baseName)
     {
-        if (!Directory.Exists(directory))
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
         {
             return null;
         }
@@ -219,6 +314,48 @@ public sealed class ThemeManager
         return null;
     }
 
+    private static string ResolveThemesRootDirectory()
+    {
+        // Walk up from executable directory to locate repo-root "themes/" during development.
+        try
+        {
+            var current = new DirectoryInfo(AppContext.BaseDirectory);
+            for (var depth = 0; depth < 6 && current != null; depth++)
+            {
+                var candidate = Path.Combine(current.FullName, "themes");
+                if (Directory.Exists(candidate))
+                {
+                    return candidate;
+                }
+
+                if (File.Exists(Path.Combine(current.FullName, "SoundScrollHub.sln")))
+                {
+                    return candidate;
+                }
+
+                current = current.Parent;
+            }
+        }
+        catch
+        {
+            // Fall back to portable directory next to executable.
+        }
+
+        return Path.Combine(AppContext.BaseDirectory, "themes");
+    }
+
+    private void EnsureThemesRootExists()
+    {
+        try
+        {
+            Directory.CreateDirectory(ThemesRootDirectory);
+        }
+        catch
+        {
+            // Ignore filesystem errors gracefully.
+        }
+    }
+
     private void LoadCustomPetalAssets()
     {
         CustomPetalImage = LoadOptionalAsset(PetalsDirectory, "petal");
@@ -233,39 +370,25 @@ public sealed class ThemeManager
         }
     }
 
-    private ImageSource? LoadOptionalAsset(string directory, string baseName)
+    private ImageSource? LoadOptionalAsset(string? directory, string baseName)
     {
         var path = FindAssetFile(directory, baseName);
         return path != null ? LoadImageUnblocked(path) : null;
     }
 
-    private void EnsureThemeDirectoriesAndDefaultFile()
+    private ThemeConfig LoadConfigFromActivePack()
     {
+        if (ActivePackDirectory == null)
+        {
+            return new ThemeConfig();
+        }
+
+        var themeFilePath = Path.Combine(ActivePackDirectory, "theme.json");
         try
         {
-            Directory.CreateDirectory(ThemeDirectory);
-            Directory.CreateDirectory(IconsDirectory);
-            Directory.CreateDirectory(PetalsDirectory);
-
-            if (!File.Exists(ThemeFilePath))
+            if (File.Exists(themeFilePath))
             {
-                var defaultJson = JsonSerializer.Serialize(new ThemeConfig(), JsonOptions);
-                File.WriteAllText(ThemeFilePath, defaultJson);
-            }
-        }
-        catch
-        {
-            // Ignore filesystem errors gracefully and continue with in-memory defaults.
-        }
-    }
-
-    private ThemeConfig LoadConfig()
-    {
-        try
-        {
-            if (File.Exists(ThemeFilePath))
-            {
-                var json = File.ReadAllText(ThemeFilePath);
+                var json = File.ReadAllText(themeFilePath);
                 var loaded = JsonSerializer.Deserialize<ThemeConfig>(json, JsonOptions);
                 if (loaded != null)
                 {
@@ -275,7 +398,7 @@ public sealed class ThemeManager
         }
         catch
         {
-            // Fall back to defaults if user JSON has syntax errors.
+            // Fall back to defaults if pack JSON has syntax errors.
         }
 
         return new ThemeConfig();
