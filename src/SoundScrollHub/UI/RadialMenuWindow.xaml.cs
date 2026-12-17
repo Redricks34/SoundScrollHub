@@ -148,6 +148,7 @@ public partial class RadialMenuWindow : Window
     private int _editorPickedGlobalIndex = -1;
     private bool _editorIsDragging;
     private System.Windows.Point _editorDragStart;
+    private System.Windows.Point _editorLastMousePos;
     private int _editorDragHoverPetal = -1;
     private Path? _editorDropHighlightPath;
     private FrameworkElement? _editorDragGhost;
@@ -1340,6 +1341,7 @@ public partial class RadialMenuWindow : Window
 
         _editorPickedGlobalIndex = globalIdx;
         _editorDragStart = pos;
+        _editorLastMousePos = pos;
         _editorIsDragging = false;
         _editorDragHoverPetal = petal;
         MenuCanvas.CaptureMouse();
@@ -1354,6 +1356,7 @@ public partial class RadialMenuWindow : Window
         }
 
         var pos = e.GetPosition(MenuCanvas);
+        _editorLastMousePos = pos;
         if (!_editorIsDragging &&
             (Math.Abs(pos.X - _editorDragStart.X) > 4 || Math.Abs(pos.Y - _editorDragStart.Y) > 4))
         {
@@ -2402,6 +2405,13 @@ public partial class RadialMenuWindow : Window
         }
 
         BuildCenterCircle();
+
+        // Keep the floating dragged icon & target highlight visible across page flips.
+        if (_editorIsDragging && _editorPickedGlobalIndex >= 0 && _editorPickedGlobalIndex < _editorDraftSlots.Count)
+        {
+            CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], _editorLastMousePos);
+            UpdateEditorDropHighlight();
+        }
     }
 
     private void BuildMixerApps()
@@ -2554,6 +2564,13 @@ public partial class RadialMenuWindow : Window
         }
 
         BuildCenterCircle();
+
+        // Keep the floating dragged icon & target highlight visible across page flips.
+        if (_editorIsDragging && _editorPickedGlobalIndex >= 0 && _editorPickedGlobalIndex < _editorDraftSlots.Count)
+        {
+            CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], _editorLastMousePos);
+            UpdateEditorDropHighlight();
+        }
     }
 
     private void BuildSettingsMenu()
@@ -2600,6 +2617,13 @@ public partial class RadialMenuWindow : Window
         }
 
         BuildCenterCircle();
+
+        // Keep the floating dragged icon & target highlight visible across page flips.
+        if (_editorIsDragging && _editorPickedGlobalIndex >= 0 && _editorPickedGlobalIndex < _editorDraftSlots.Count)
+        {
+            CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], _editorLastMousePos);
+            UpdateEditorDropHighlight();
+        }
     }
 
     private void BuildThemeSettings()
@@ -2678,6 +2702,13 @@ public partial class RadialMenuWindow : Window
         }
 
         BuildCenterCircle();
+
+        // Keep the floating dragged icon & target highlight visible across page flips.
+        if (_editorIsDragging && _editorPickedGlobalIndex >= 0 && _editorPickedGlobalIndex < _editorDraftSlots.Count)
+        {
+            CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], _editorLastMousePos);
+            UpdateEditorDropHighlight();
+        }
     }
 
     private void BuildAnimationSettings()
@@ -2709,6 +2740,13 @@ public partial class RadialMenuWindow : Window
         }
 
         BuildCenterCircle();
+
+        // Keep the floating dragged icon & target highlight visible across page flips.
+        if (_editorIsDragging && _editorPickedGlobalIndex >= 0 && _editorPickedGlobalIndex < _editorDraftSlots.Count)
+        {
+            CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], _editorLastMousePos);
+            UpdateEditorDropHighlight();
+        }
     }
 
     private void BuildTriggerModeSettings()
@@ -2741,6 +2779,13 @@ public partial class RadialMenuWindow : Window
         }
 
         BuildCenterCircle();
+
+        // Keep the floating dragged icon & target highlight visible across page flips.
+        if (_editorIsDragging && _editorPickedGlobalIndex >= 0 && _editorPickedGlobalIndex < _editorDraftSlots.Count)
+        {
+            CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], _editorLastMousePos);
+            UpdateEditorDropHighlight();
+        }
     }
 
     private void BuildUpdateSettings()
@@ -2772,6 +2817,13 @@ public partial class RadialMenuWindow : Window
         }
 
         BuildCenterCircle();
+
+        // Keep the floating dragged icon & target highlight visible across page flips.
+        if (_editorIsDragging && _editorPickedGlobalIndex >= 0 && _editorPickedGlobalIndex < _editorDraftSlots.Count)
+        {
+            CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], _editorLastMousePos);
+            UpdateEditorDropHighlight();
+        }
     }
 
     private void BuildLayoutMenuPicker()
@@ -2803,6 +2855,13 @@ public partial class RadialMenuWindow : Window
         }
 
         BuildCenterCircle();
+
+        // Keep the floating dragged icon & target highlight visible across page flips.
+        if (_editorIsDragging && _editorPickedGlobalIndex >= 0 && _editorPickedGlobalIndex < _editorDraftSlots.Count)
+        {
+            CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], _editorLastMousePos);
+            UpdateEditorDropHighlight();
+        }
     }
 
     private void BuildLayoutEditor()
@@ -2868,6 +2927,13 @@ public partial class RadialMenuWindow : Window
         MenuCanvas.Children.Add(_editorDropHighlightPath);
 
         BuildCenterCircle();
+
+        // Keep the floating dragged icon & target highlight visible across page flips.
+        if (_editorIsDragging && _editorPickedGlobalIndex >= 0 && _editorPickedGlobalIndex < _editorDraftSlots.Count)
+        {
+            CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], _editorLastMousePos);
+            UpdateEditorDropHighlight();
+        }
     }
 
     private void AttachPageScrollPetal(
@@ -2941,6 +3007,13 @@ public partial class RadialMenuWindow : Window
         }
 
         BuildCenterCircle();
+
+        // Keep the floating dragged icon & target highlight visible across page flips.
+        if (_editorIsDragging && _editorPickedGlobalIndex >= 0 && _editorPickedGlobalIndex < _editorDraftSlots.Count)
+        {
+            CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], _editorLastMousePos);
+            UpdateEditorDropHighlight();
+        }
     }
 
     private void BuildAutostartSettings()
@@ -2972,6 +3045,13 @@ public partial class RadialMenuWindow : Window
         }
 
         BuildCenterCircle();
+
+        // Keep the floating dragged icon & target highlight visible across page flips.
+        if (_editorIsDragging && _editorPickedGlobalIndex >= 0 && _editorPickedGlobalIndex < _editorDraftSlots.Count)
+        {
+            CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], _editorLastMousePos);
+            UpdateEditorDropHighlight();
+        }
     }
 
     private void RenderPinPlacingOverlay()
@@ -3084,6 +3164,13 @@ public partial class RadialMenuWindow : Window
         }
 
         BuildCenterCircle();
+
+        // Keep the floating dragged icon & target highlight visible across page flips.
+        if (_editorIsDragging && _editorPickedGlobalIndex >= 0 && _editorPickedGlobalIndex < _editorDraftSlots.Count)
+        {
+            CreateEditorDragGhost(_editorDraftSlots[_editorPickedGlobalIndex], _editorLastMousePos);
+            UpdateEditorDropHighlight();
+        }
     }
 
     private void RenderAppVolumeDial()
