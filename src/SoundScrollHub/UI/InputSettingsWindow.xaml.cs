@@ -31,11 +31,13 @@ public partial class InputSettingsWindow : Window
     private static readonly SolidColorBrush KeycapRecordingBg = new(System.Windows.Media.Color.FromArgb(0x28, 0xE5, 0x95, 0x00));
 
     public InputControlMode SelectedMode => _selectedMode;
+    public bool SelectedMouseControlEnabled => MouseControlCheckBox.IsChecked == true;
     public KeyboardControlBindings SelectedBindings => _bindings.Clone();
 
     public InputSettingsWindow(
         InputControlMode currentMode,
         KeyboardControlBindings currentBindings,
+        bool mouseControlEnabled = true,
         bool isFirstRun = false)
     {
         InitializeComponent();
@@ -43,6 +45,7 @@ public partial class InputSettingsWindow : Window
         _isFirstRun = isFirstRun;
         _selectedMode = currentMode;
         _bindings = currentBindings.Clone();
+        MouseControlCheckBox.IsChecked = mouseControlEnabled;
 
         if (_isFirstRun)
         {

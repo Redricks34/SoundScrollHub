@@ -178,10 +178,15 @@ public partial class RadialMenuWindow : Window
     public ThemeManager Theme => _theme;
     public OpenTriggerMode CurrentOpenTriggerMode => _settingsService.Current.OpenTriggerMode;
     public InputControlMode CurrentInputControlMode => _settingsService.Current.InputControlMode;
+    public bool IsMouseControlEnabled => _settingsService.Current.MouseControlEnabled;
     public KeyboardControlBindings CurrentKeyboardBindings => _settingsService.Current.KeyboardBindings;
     public bool HasCompletedInputSetup => _settingsService.Current.HasCompletedInputSetup;
     public bool IsAutoUpdateEnabled => _settingsService.Current.AutoUpdateEnabled;
     public bool IsMenuOpen => IsVisible && !_isClosing;
+
+    private bool IsMouseWheelNavigationActive =>
+        _settingsService.Current.InputControlMode == InputControlMode.Keyboard &&
+        _settingsService.Current.MouseControlEnabled;
 
     public event Action? InputSettingsChanged;
     public event Action<bool>? InputHookSuspendRequested;
@@ -216,6 +221,8 @@ public partial class RadialMenuWindow : Window
         MenuCanvas.MouseLeftButtonDown += MenuCanvas_EditorMouseDown;
         MenuCanvas.MouseMove += MenuCanvas_EditorMouseMove;
         MenuCanvas.MouseLeftButtonUp += MenuCanvas_EditorMouseUp;
+        MenuCanvas.MouseRightButtonDown += MenuCanvas_WheelMouseRightDown;
+        MenuCanvas.MouseWheel += MenuCanvas_WheelMouseWheel;
 
         _backConfirmTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
         _backConfirmTimer.Tick += (_, _) =>
@@ -268,7 +275,7 @@ public partial class RadialMenuWindow : Window
         _transitionGeneration++;
         StopPinFollowTimer();
         DisarmBackConfirmation();
-        SetMouseInteractive(false);
+        SyncMouseInteractiveState();
 
         MenuCanvas.BeginAnimation(OpacityProperty, null);
         MenuCanvas.Opacity = 1.0;
@@ -284,7 +291,7 @@ public partial class RadialMenuWindow : Window
     {
         StopPinFollowTimer();
         DisarmBackConfirmation();
-        SetMouseInteractive(false);
+        SyncMouseInteractiveState();
         _isSwitchingMenu = false;
 
         if (!IsVisible || _isClosing)
@@ -1368,6 +1375,7 @@ public partial class RadialMenuWindow : Window
             var dlg = new InputSettingsWindow(
                 _settingsService.Current.InputControlMode,
                 _settingsService.Current.KeyboardBindings,
+                _settingsService.Current.MouseControlEnabled,
                 isFirstRun);
 
             var accepted = dlg.ShowDialog() == true;
@@ -1376,6 +1384,7 @@ public partial class RadialMenuWindow : Window
                 if (accepted)
                 {
                     _settingsService.Current.InputControlMode = dlg.SelectedMode;
+                    _settingsService.Current.MouseControlEnabled = dlg.SelectedMouseControlEnabled;
                     _settingsService.Current.KeyboardBindings = dlg.SelectedBindings;
                 }
                 _settingsService.Current.HasCompletedInputSetup = true;
@@ -1406,6 +1415,7 @@ public partial class RadialMenuWindow : Window
                 _selectedIndex = 0;
             }
             RenderCurrentView();
+            SyncMouseInteractiveState();
             Show();
             Win32Helper.BringToTopMostNoActivate(this);
         }
@@ -1575,6 +1585,7 @@ public partial class RadialMenuWindow : Window
             _editingFolderId = folder.Id;
             _selectedIndex = 0;
             RenderCurrentView();
+            SyncMouseInteractiveState();
             Show();
             Win32Helper.BringToTopMostNoActivate(this);
         }
@@ -1984,7 +1995,16 @@ public partial class RadialMenuWindow : Window
         {
             _mode = MenuViewMode.LayoutMenuPicker;
             _selectedIndex = focusIdx;
+            SyncMouseInteractiveState();
         });
+    }
+
+    private void SyncMouseInteractiveState()
+    {
+        var shouldBeInteractive =
+            _mode == MenuViewMode.LayoutEditor ||
+            (IsMouseWheelNavigationActive && !(_mode == MenuViewMode.PinPositionPicker && _isPlacingPinned));
+        SetMouseInteractive(shouldBeInteractive);
     }
 
     private void SetMouseInteractive(bool enabled)
@@ -2048,8 +2068,43 @@ public partial class RadialMenuWindow : Window
 
     private void MenuCanvas_EditorMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (_mode != MenuViewMode.LayoutEditor || _isClosing || _isSwitchingMenu)
+        if (_isClosing || _isSwitchingMenu)
         {
+            return;
+        }
+
+        if (_mode != MenuViewMode.LayoutEditor)
+        {
+            if (!IsMouseWheelNavigationActive)
+            {
+                return;
+            }
+
+            if (_mode is MenuViewMode.AppVolumeAdjust or MenuViewMode.VolumeStepAdjust)
+            {
+                HandleConfirmPress();
+                return;
+            }
+
+            var wheelPos = e.GetPosition(MenuCanvas);
+            var wheelPetal = HitTestEditorPetal(wheelPos);
+            if (wheelPetal < 0)
+            {
+                return;
+            }
+
+            if (_mode == MenuViewMode.PinPositionPicker && !_isPlacingPinned && wheelPetal != 0 && wheelPetal != 1)
+            {
+                return;
+            }
+
+            if (wheelPetal == PageScrollPetalIndex && TryClickPageScrollPetal())
+            {
+                return;
+            }
+
+            _selectedIndex = wheelPetal;
+            HandleConfirmPress();
             return;
         }
 
@@ -2090,7 +2145,42 @@ public partial class RadialMenuWindow : Window
 
     private void MenuCanvas_EditorMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (_mode != MenuViewMode.LayoutEditor || _editorPickedGlobalIndex < 0 || e.LeftButton != MouseButtonState.Pressed)
+        if (_mode != MenuViewMode.LayoutEditor)
+        {
+            if (!IsMouseWheelNavigationActive || _isClosing || _isSwitchingMenu)
+            {
+                return;
+            }
+
+            if (_mode is MenuViewMode.AppVolumeAdjust or MenuViewMode.VolumeStepAdjust ||
+                (_mode == MenuViewMode.PinPositionPicker && _isPlacingPinned))
+            {
+                return;
+            }
+
+            var wheelPos = e.GetPosition(MenuCanvas);
+            var hoveredPetal = HitTestEditorPetal(wheelPos);
+            if (hoveredPetal < 0 || hoveredPetal == _selectedIndex)
+            {
+                return;
+            }
+
+            if (_mode == MenuViewMode.PinPositionPicker && !_isPlacingPinned && hoveredPetal != 0 && hoveredPetal != 1)
+            {
+                return;
+            }
+
+            if (hoveredPetal != BackPetalIndex)
+            {
+                DisarmBackConfirmation();
+            }
+
+            _selectedIndex = hoveredPetal;
+            UpdatePetalSelectionVisuals(animate: true);
+            return;
+        }
+
+        if (_editorPickedGlobalIndex < 0 || e.LeftButton != MouseButtonState.Pressed)
         {
             return;
         }
@@ -2145,6 +2235,126 @@ public partial class RadialMenuWindow : Window
             RemoveEditorDragGhost();
             RenderCurrentView();
         }
+    }
+
+    private void MenuCanvas_WheelMouseRightDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!IsMouseWheelNavigationActive || _isClosing || _isSwitchingMenu || _mode == MenuViewMode.LayoutEditor)
+        {
+            return;
+        }
+
+        HandleEscape();
+    }
+
+    private void MenuCanvas_WheelMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (!IsMouseWheelNavigationActive || _isClosing || _isSwitchingMenu || e.Delta == 0)
+        {
+            return;
+        }
+
+        if (_mode is MenuViewMode.AppVolumeAdjust or MenuViewMode.VolumeStepAdjust)
+        {
+            HandleRotate(e.Delta > 0 ? 1 : -1);
+            return;
+        }
+
+        if (_mode == MenuViewMode.LayoutEditor)
+        {
+            HandleRotate(e.Delta < 0 ? 1 : -1);
+            return;
+        }
+
+        if (TryStepPageByWheel(e.Delta < 0 ? 1 : -1))
+        {
+            return;
+        }
+
+        HandleRotate(e.Delta < 0 ? 1 : -1);
+    }
+
+    private bool TryClickPageScrollPetal()
+    {
+        return _mode switch
+        {
+            MenuViewMode.MixerApps => StepPageForClick(_audioApps.Count, ref _currentPage),
+            MenuViewMode.SettingsMenu => StepPageForClick(_settingsService.Current.SettingsSlots.Count, ref _settingsPage),
+            MenuViewMode.ThemeSettings => StepPageForClick(_themePacks.Count, ref _themePage),
+            MenuViewMode.AppsLauncher => StepPageForClick(_settingsService.Current.LauncherAppSlots.Count, ref _appsLauncherPage),
+            MenuViewMode.AppsConfigMenu => StepPageForClick(1 + _settingsService.Current.LauncherApps.Count, ref _appsConfigPage),
+            MenuViewMode.FoldersLauncher => StepPageForClick(_settingsService.Current.QuickFolderSlots.Count, ref _foldersLauncherPage),
+            MenuViewMode.FoldersConfigMenu => StepPageForClick(1 + _settingsService.Current.QuickFolders.Count, ref _foldersConfigPage),
+            _ => false
+        };
+    }
+
+    private bool StepPageForClick(int totalItems, ref int currentPage)
+    {
+        if (!NeedsPaging(totalItems))
+        {
+            return false;
+        }
+
+        var totalPages = GetPageCount(totalItems);
+        if (totalPages <= 1)
+        {
+            return false;
+        }
+
+        // Advance forward until last page, then step backward when clicking the « indicator.
+        if (currentPage < totalPages - 1)
+        {
+            currentPage++;
+            _pageDirection = PageScrollDirection.Forward;
+        }
+        else
+        {
+            currentPage--;
+            _pageDirection = PageScrollDirection.Backward;
+        }
+
+        _selectedIndex = PageScrollPetalIndex;
+        RenderCurrentView(animateSelection: false);
+        return true;
+    }
+
+    private bool TryStepPageByWheel(int step)
+    {
+        return _mode switch
+        {
+            MenuViewMode.MixerApps => StepPageClamped(_audioApps.Count, ref _currentPage, step),
+            MenuViewMode.SettingsMenu => StepPageClamped(_settingsService.Current.SettingsSlots.Count, ref _settingsPage, step),
+            MenuViewMode.ThemeSettings => StepPageClamped(_themePacks.Count, ref _themePage, step),
+            MenuViewMode.AppsLauncher => StepPageClamped(_settingsService.Current.LauncherAppSlots.Count, ref _appsLauncherPage, step),
+            MenuViewMode.AppsConfigMenu => StepPageClamped(1 + _settingsService.Current.LauncherApps.Count, ref _appsConfigPage, step),
+            MenuViewMode.FoldersLauncher => StepPageClamped(_settingsService.Current.QuickFolderSlots.Count, ref _foldersLauncherPage, step),
+            MenuViewMode.FoldersConfigMenu => StepPageClamped(1 + _settingsService.Current.QuickFolders.Count, ref _foldersConfigPage, step),
+            _ => false
+        };
+    }
+
+    private bool StepPageClamped(int totalItems, ref int currentPage, int step)
+    {
+        if (!NeedsPaging(totalItems))
+        {
+            return false;
+        }
+
+        var totalPages = GetPageCount(totalItems);
+        if (totalPages <= 1)
+        {
+            return false;
+        }
+
+        var next = Math.Clamp(currentPage + step, 0, totalPages - 1);
+        if (next != currentPage)
+        {
+            currentPage = next;
+            _pageDirection = step > 0 ? PageScrollDirection.Forward : PageScrollDirection.Backward;
+            RenderCurrentView(animateSelection: false);
+        }
+        return true;
     }
 
     private void SwapEditorSlots(int idxA, int idxB)
@@ -2545,6 +2755,11 @@ public partial class RadialMenuWindow : Window
 
     private void RenderCurrentView(bool animateSelection = false)
     {
+        if (!_isClosing)
+        {
+            SyncMouseInteractiveState();
+        }
+
         MenuCanvas.Children.Clear();
         _petalSlots = new PetalVisualSlot?[PetalCount];
         _centerContainer = null;

@@ -76,6 +76,7 @@ public sealed class AppSettings
 
     public bool HasCompletedInputSetup { get; set; }
     public InputControlMode InputControlMode { get; set; } = InputControlMode.Encoder;
+    public bool MouseControlEnabled { get; set; } = true;
     public KeyboardControlBindings KeyboardBindings { get; set; } = new();
     public MenuPositionMode PositionMode { get; set; } = MenuPositionMode.FollowCursor;
     public double PinnedCenterX { get; set; }

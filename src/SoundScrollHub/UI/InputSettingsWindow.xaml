@@ -139,6 +139,48 @@
             </Setter>
         </Style>
 
+        <Style x:Key="GraphiteCheckBoxStyle" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="Box"
+                                    Width="18"
+                                    Height="18"
+                                    CornerRadius="5"
+                                    Background="{StaticResource BgRaisedBrush}"
+                                    BorderBrush="{StaticResource HairlineBrush}"
+                                    BorderThickness="1"
+                                    Margin="0,0,10,0">
+                                <Path x:Name="CheckMark"
+                                      Data="M 3.5,8.5 L 6.8,11.8 L 13,4.8"
+                                      Stroke="{StaticResource AccentTextBrush}"
+                                      StrokeThickness="2"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round"
+                                      Visibility="Collapsed"/>
+                            </Border>
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{StaticResource AccentBrush}"/>
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="CloseIconBtnStyle" TargetType="Button">
             <Setter Property="Width" Value="32"/>
             <Setter Property="Height" Value="28"/>
@@ -422,11 +464,25 @@
                                     Click="RecordConfirmKey_Click"/>
                         </Grid>
 
+                        <!-- Divider + Mouse control toggle -->
+                        <Border Height="1"
+                                Background="{StaticResource HairlineSubtleBrush}"
+                                Margin="0,10,0,10"/>
+
+                        <CheckBox x:Name="MouseControlCheckBox"
+                                  Style="{StaticResource GraphiteCheckBoxStyle}"
+                                  Content="Управление мышкой в колесе"
+                                  IsChecked="True"/>
+                        <TextBlock Text="Наведение на лепестки, клик ЛКМ, ПКМ назад, колесо мыши"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Margin="28,4,0,0"/>
+
                         <TextBlock x:Name="HintText"
                                    Text="Кликните на клавишу, чтобы переназначить. Esc — выход из колеса."
                                    FontSize="12"
                                    Foreground="{StaticResource TextMutedBrush}"
-                                   Margin="0,8,0,0"/>
+                                   Margin="0,10,0,0"/>
                     </StackPanel>
                 </Border>
             </StackPanel>
