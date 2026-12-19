@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -183,24 +182,6 @@ public static class AppLauncherService
                 {
                     DestroyIcon(shinfo.HIcon);
                 }
-            }
-
-            try
-            {
-                using var associated = Icon.ExtractAssociatedIcon(path);
-                if (associated != null)
-                {
-                    var source = Imaging.CreateBitmapSourceFromHIcon(
-                        associated.Handle,
-                        Int32Rect.Empty,
-                        BitmapSizeOptions.FromWidthAndHeight(32, 32));
-                    source.Freeze();
-                    return source;
-                }
-            }
-            catch
-            {
-                // Ignore icon extraction errors.
             }
 
             return null;
@@ -623,15 +604,23 @@ public static class AppLauncherService
                     var iconPath = line.Substring("IconFile=".Length).Trim().Trim('"');
                     if (File.Exists(iconPath))
                     {
-                        using var icon = Icon.ExtractAssociatedIcon(iconPath);
-                        if (icon != null)
+                        var shinfo = new ShFileInfo();
+                        var hImg = SHGetFileInfo(iconPath, 0, ref shinfo, (uint)Marshal.SizeOf<ShFileInfo>(), ShgfiIcon | ShgfiLargeIcon);
+                        if (hImg != IntPtr.Zero && shinfo.HIcon != IntPtr.Zero)
                         {
-                            var src = Imaging.CreateBitmapSourceFromHIcon(
-                                icon.Handle,
-                                Int32Rect.Empty,
-                                BitmapSizeOptions.FromWidthAndHeight(32, 32));
-                            src.Freeze();
-                            return src;
+                            try
+                            {
+                                var src = Imaging.CreateBitmapSourceFromHIcon(
+                                    shinfo.HIcon,
+                                    Int32Rect.Empty,
+                                    BitmapSizeOptions.FromWidthAndHeight(32, 32));
+                                src.Freeze();
+                                return src;
+                            }
+                            finally
+                            {
+                                DestroyIcon(shinfo.HIcon);
+                            }
                         }
                     }
                     break;

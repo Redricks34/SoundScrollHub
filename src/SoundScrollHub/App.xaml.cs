@@ -1,16 +1,14 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Security.Principal;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
 using SoundScrollHub.Input;
+using SoundScrollHub.Native;
 using SoundScrollHub.Settings;
 using SoundScrollHub.UI;
 using SoundScrollHub.Updates;
-using Forms = System.Windows.Forms;
 
 namespace SoundScrollHub;
 
@@ -24,9 +22,8 @@ public partial class App : System.Windows.Application
     private UpdateService? _updateService;
     private GlobalKnobHook? _knobHook;
     private RadialMenuWindow? _radialMenu;
-    private Forms.NotifyIcon? _trayIcon;
-    private Forms.ToolStripMenuItem? _updateTrayItem;
-    private Icon? _generatedTrayIcon;
+    private NativeTrayIcon? _trayIcon;
+    private TrayMenuItem? _updateTrayItem;
 
     // Open trigger timers (DoublePress and Hold modes)
     private DispatcherTimer? _doublePressTimer;
@@ -308,51 +305,36 @@ public partial class App : System.Windows.Application
 
     private void InitializeTrayIcon()
     {
-        _generatedTrayIcon = CreateMinimalTrayIcon();
         var isAdmin = IsRunningAsAdministrator();
 
-        var contextMenu = new Forms.ContextMenuStrip();
-        contextMenu.Items.Add("Открыть / скрыть колесо", null, (_, _) => ToggleMenu());
-        contextMenu.Items.Add("Управление…", null, (_, _) => _radialMenu?.OpenInputSettingsDialog(isFirstRun: false));
-        contextMenu.Items.Add(new Forms.ToolStripSeparator());
-        contextMenu.Items.Add("Папка тем", null, (_, _) => OpenThemesFolder());
-        contextMenu.Items.Add("Создать шаблон темы", null, (_, _) => CreateTemplateTheme());
-        contextMenu.Items.Add("Перезагрузить тему", null, (_, _) => _radialMenu?.ReloadTheme());
-        contextMenu.Items.Add(new Forms.ToolStripSeparator());
-
-        _updateTrayItem = new Forms.ToolStripMenuItem(
-            $"Проверить обновления ({_updateService?.CurrentVersionTag ?? "v0.1.0"})",
-            null,
-            (_, _) => HandleTrayUpdateClick());
-        contextMenu.Items.Add(_updateTrayItem);
-        contextMenu.Items.Add(new Forms.ToolStripSeparator());
-
-        if (isAdmin)
+        _updateTrayItem = new TrayMenuItem
         {
-            var adminItem = new Forms.ToolStripMenuItem("Запущено от администратора")
-            {
-                Enabled = false,
-                Checked = true
-            };
-            contextMenu.Items.Add(adminItem);
-        }
-        else
-        {
-            contextMenu.Items.Add("Перезапустить от администратора", null, (_, _) => RestartAsAdministrator());
-        }
-
-        contextMenu.Items.Add(new Forms.ToolStripSeparator());
-        contextMenu.Items.Add("Выход", null, (_, _) => Shutdown());
-
-        _trayIcon = new Forms.NotifyIcon
-        {
-            Icon = _generatedTrayIcon,
-            Text = isAdmin ? "SoundScrollHub (Админ)" : "SoundScrollHub",
-            ContextMenuStrip = contextMenu,
-            Visible = true
+            Text = $"Проверить обновления ({_updateService?.CurrentVersionTag ?? "v0.1.0"})",
+            OnClick = HandleTrayUpdateClick
         };
 
-        _trayIcon.DoubleClick += (_, _) => ToggleMenu();
+        var items = new List<TrayMenuItem>
+        {
+            new() { Text = "Открыть / скрыть колесо", OnClick = ToggleMenu },
+            new() { Text = "Управление…", OnClick = () => _radialMenu?.OpenInputSettingsDialog(isFirstRun: false) },
+            TrayMenuItem.Separator(),
+            new() { Text = "Папка тем", OnClick = OpenThemesFolder },
+            new() { Text = "Создать шаблон темы", OnClick = CreateTemplateTheme },
+            new() { Text = "Перезагрузить тему", OnClick = () => _radialMenu?.ReloadTheme() },
+            TrayMenuItem.Separator(),
+            _updateTrayItem,
+            TrayMenuItem.Separator(),
+            isAdmin
+                ? new TrayMenuItem { Text = "Запущено от администратора", Enabled = false, Checked = true }
+                : new TrayMenuItem { Text = "Перезапустить от администратора", OnClick = RestartAsAdministrator },
+            TrayMenuItem.Separator(),
+            new() { Text = "Выход", OnClick = Shutdown }
+        };
+
+        _trayIcon = new NativeTrayIcon(
+            isAdmin ? "SoundScrollHub (Админ)" : "SoundScrollHub",
+            items);
+        _trayIcon.DoubleClicked += ToggleMenu;
     }
 
     private void HandleTrayUpdateClick()
@@ -459,61 +441,10 @@ public partial class App : System.Windows.Application
         }
     }
 
-    private static Icon CreateMinimalTrayIcon()
-    {
-        try
-        {
-            var uri = new Uri("pack://application:,,,/Assets/app.ico", UriKind.Absolute);
-            var resourceInfo = GetResourceStream(uri);
-            if (resourceInfo?.Stream != null)
-            {
-                using var stream = resourceInfo.Stream;
-                return new Icon(stream, new System.Drawing.Size(32, 32));
-            }
-        }
-        catch
-        {
-            // Fall through to GDI fallback if resource stream is unavailable.
-        }
-
-        using var bmp = new Bitmap(32, 32);
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Color.Transparent);
-
-            using var outerPen = new Pen(Color.FromArgb(237, 237, 237), 3f);
-            using var fillBrush = new SolidBrush(Color.FromArgb(20, 20, 22));
-            using var accentBrush = new SolidBrush(Color.FromArgb(229, 149, 0));
-
-            g.FillEllipse(fillBrush, 3, 3, 26, 26);
-            g.DrawEllipse(outerPen, 3, 3, 26, 26);
-            g.FillEllipse(accentBrush, 11, 11, 10, 10);
-        }
-
-        var hIcon = bmp.GetHicon();
-        try
-        {
-            using var tempIcon = Icon.FromHandle(hIcon);
-            return (Icon)tempIcon.Clone();
-        }
-        finally
-        {
-            DestroyIcon(hIcon);
-        }
-    }
-
     protected override void OnExit(ExitEventArgs e)
     {
         _knobHook?.Dispose();
-
-        if (_trayIcon != null)
-        {
-            _trayIcon.Visible = false;
-            _trayIcon.Dispose();
-        }
-
-        _generatedTrayIcon?.Dispose();
+        _trayIcon?.Dispose();
 
         if (_ownsMutex)
         {
@@ -531,8 +462,4 @@ public partial class App : System.Windows.Application
 
         base.OnExit(e);
     }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
-    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
-    private static extern bool DestroyIcon(IntPtr hIcon);
 }

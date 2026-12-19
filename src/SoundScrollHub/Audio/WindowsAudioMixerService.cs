@@ -1,12 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
+using SoundScrollHub.Launch;
 
 namespace SoundScrollHub.Audio;
 
@@ -35,7 +32,6 @@ public sealed class WindowsAudioMixerService
     private sealed record ProcessMetadata(string Name, string? ExePath);
 
     private readonly ConcurrentDictionary<uint, ProcessMetadata> _processCache = new();
-    private readonly ConcurrentDictionary<string, ImageSource?> _iconCache = new(StringComparer.OrdinalIgnoreCase);
 
     // Coalesced background volume writer so rapid knob spins never block the UI/hook thread.
     private readonly object _volumeWriteLock = new();
@@ -396,39 +392,8 @@ public sealed class WindowsAudioMixerService
         return resolved;
     }
 
-    private ImageSource? GetOrExtractIcon(string? exePath)
+    private static ImageSource? GetOrExtractIcon(string? exePath)
     {
-        if (string.IsNullOrWhiteSpace(exePath))
-        {
-            return null;
-        }
-
-        return _iconCache.GetOrAdd(exePath, static path =>
-        {
-            if (!File.Exists(path))
-            {
-                return null;
-            }
-
-            try
-            {
-                using var icon = Icon.ExtractAssociatedIcon(path);
-                if (icon == null)
-                {
-                    return null;
-                }
-
-                var source = Imaging.CreateBitmapSourceFromHIcon(
-                    icon.Handle,
-                    Int32Rect.Empty,
-                    BitmapSizeOptions.FromWidthAndHeight(32, 32));
-                source.Freeze();
-                return source;
-            }
-            catch
-            {
-                return null;
-            }
-        });
+        return AppLauncherService.GetShellIcon(exePath);
     }
 }

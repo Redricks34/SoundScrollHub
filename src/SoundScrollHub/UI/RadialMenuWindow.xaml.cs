@@ -1659,23 +1659,7 @@ public partial class RadialMenuWindow : Window
     private string? ShowFolderBrowserDialog(string title, string? initialPath = null)
     {
         Hide();
-
-        using var dialog = new System.Windows.Forms.FolderBrowserDialog
-        {
-            Description = title,
-            UseDescriptionForTitle = true,
-            ShowNewFolderButton = true
-        };
-
-        if (!string.IsNullOrWhiteSpace(initialPath) && System.IO.Directory.Exists(initialPath))
-        {
-            dialog.SelectedPath = initialPath;
-        }
-
-        return dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK &&
-               !string.IsNullOrWhiteSpace(dialog.SelectedPath)
-            ? dialog.SelectedPath
-            : null;
+        return NativeFolderDialog.PickFolder(title, initialPath);
     }
 
     private static void LaunchFolderInExplorer(string path)
