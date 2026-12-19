@@ -159,8 +159,12 @@
                     BorderBrush="{StaticResource HairlineSubtleBrush}"
                     BorderThickness="0,0,0,1"
                     Padding="16,0,8,0">
-                <DockPanel>
-                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                         <!-- Signature vertical amber index mark -->
                         <Border Width="2.5"
                                 Height="14"
@@ -171,10 +175,13 @@
                                    Text="Выбор приложения"
                                    FontSize="14"
                                    FontWeight="Medium"
-                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
-                    <Button DockPanel.Dock="Right"
+                    <Button Grid.Column="1"
                             Style="{StaticResource CloseIconBtnStyle}"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
                             AutomationProperties.Name="Закрыть"
                             Click="CancelBtn_Click">
                         <Path Data="M 0,0 L 8,8 M 8,0 L 0,8"
@@ -183,7 +190,7 @@
                               StrokeStartLineCap="Round"
                               StrokeEndLineCap="Round"/>
                     </Button>
-                </DockPanel>
+                </Grid>
             </Border>
 
             <!-- Search + Browse custom exe (16px padding, 8px gap) -->
@@ -197,12 +204,12 @@
                         Grid.Column="0"
                         Height="36"
                         Background="{StaticResource BgCardBrush}"
-                        BorderBrush="{StaticResource HairlineBrush}"
                         BorderThickness="1"
                         CornerRadius="8"
                         Padding="12,0">
                     <Border.Style>
                         <Style TargetType="Border">
+                            <Setter Property="BorderBrush" Value="{StaticResource HairlineBrush}"/>
                             <Style.Triggers>
                                 <Trigger Property="IsKeyboardFocusWithin" Value="True">
                                     <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
@@ -371,18 +378,24 @@
             </Border>
 
             <!-- Footer (16px margins) -->
-            <DockPanel Grid.Row="3" Margin="16,0,16,16">
+            <Grid Grid.Row="3" Margin="16,0,16,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
                 <TextBlock x:Name="CountText"
-                           DockPanel.Dock="Left"
+                           Grid.Column="0"
                            Text="Загрузка…"
                            FontSize="12"
                            Foreground="{StaticResource TextMutedBrush}"
-                           VerticalAlignment="Center"/>
-                <Button DockPanel.Dock="Right"
+                           VerticalAlignment="Center"
+                           Margin="0,0,12,0"/>
+                <Button Grid.Column="1"
                         Content="Отмена"
+                        MinWidth="88"
                         Style="{StaticResource PickerButtonStyle}"
                         Click="CancelBtn_Click"/>
-            </DockPanel>
+            </Grid>
         </Grid>
     </Border>
 </Window>
