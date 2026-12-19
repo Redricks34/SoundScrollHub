@@ -60,7 +60,7 @@ public sealed class IconProvider
             "cross" => CreateCrossIcon(vectorBrush, size),
             "power" => CreatePowerIcon(vectorBrush, size),
             "shield" => CreateShieldIcon(vectorBrush, size),
-            "step" => CreateStepDialIcon(vectorBrush, size),
+            "step" => CreateSpeakerIcon(vectorBrush, size),
             "theme" => CreateThemeIcon(vectorBrush, size),
             "animation" => CreateAnimationIcon(vectorBrush, size),
             "appear" => CreateAppearIcon(vectorBrush, size),
@@ -186,14 +186,6 @@ public sealed class IconProvider
         var c = NewCanvas();
         c.Children.Add(StrokePath("M 12,3.5 L 19,6.2 L 19,12 C 19,16.4 15.8,19.4 12,20.8 C 8.2,19.4 5,16.4 5,12 L 5,6.2 Z", brush));
         c.Children.Add(StrokePath("M 9,12.2 L 11.2,14.4 L 15.5,10", brush));
-        return WrapIcon(c, size);
-    }
-
-    private static Viewbox CreateStepDialIcon(SolidColorBrush brush, double size)
-    {
-        var c = NewCanvas();
-        c.Children.Add(StrokePath("M 4.5,18.5 L 9.5,18.5 L 9.5,13.5 L 14.5,13.5 L 14.5,8.5 L 19.5,8.5", brush));
-        c.Children.Add(StrokePath("M 17,6 L 19.5,8.5 L 17,11", brush));
         return WrapIcon(c, size);
     }
 
