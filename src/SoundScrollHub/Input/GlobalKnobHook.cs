@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using SoundScrollHub.Settings;
 
 namespace SoundScrollHub.Input;
 
 /// <summary>
-/// Global low-level keyboard hook that intercepts hardware knob events
-/// (VK_VOLUME_MUTE, VK_VOLUME_UP, VK_VOLUME_DOWN) and Escape.
+/// Global low-level keyboard hook that supports both hardware rotary encoder events
+/// (VK_VOLUME_MUTE, VK_VOLUME_UP, VK_VOLUME_DOWN) and customizable keyboard controls.
 /// </summary>
 public sealed class GlobalKnobHook : IDisposable
 {
@@ -19,6 +20,9 @@ public sealed class GlobalKnobHook : IDisposable
     private const uint VkVolumeDown = 0xAE;
     private const uint VkVolumeUp = 0xAF;
     private const uint VkEscape = 0x1B;
+    private const int VkControl = 0x11;
+    private const int VkMenu = 0x12; // Alt
+    private const int VkShift = 0x10;
 
     private const uint InputKeyboard = 1;
     private const uint KeyEventFKeyUp = 0x0002;
@@ -29,7 +33,25 @@ public sealed class GlobalKnobHook : IDisposable
     private bool _isMuteDown;
     private bool _swallowedVolumeUp;
     private bool _swallowedVolumeDown;
+    private bool _isOpenHotkeyDown;
+    private bool _isConfirmKeyDown;
+    private bool _swallowedLeft;
+    private bool _swallowedRight;
     private bool _disposed;
+
+    /// <summary>
+    /// Temporarily suspends interception (e.g. while recording new key bindings in InputSettingsWindow).
+    /// </summary>
+    public bool IsSuspended { get; set; }
+
+    public InputControlMode ControlMode { get; set; } = InputControlMode.Encoder;
+
+    public KeyboardControlBindings KeyboardBindings { get; set; } = new();
+
+    /// <summary>
+    /// Returns true while the radial menu is visible, so keyboard navigation keys are only intercepted when open.
+    /// </summary>
+    public Func<bool>? IsMenuOpenProvider { get; set; }
 
     /// <summary>
     /// Fired when the knob button (VK_VOLUME_MUTE) is pressed down (ignores key auto-repeat).
@@ -43,10 +65,20 @@ public sealed class GlobalKnobHook : IDisposable
     public event Action? KnobReleased;
 
     /// <summary>
-    /// Fired when the knob is rotated. Delta is +1 (clockwise / Volume Up) or -1 (counter-clockwise / Volume Down).
-    /// Return true to swallow the key event so Windows does not change volume.
+    /// Fired when rotated clockwise (+1) or counter-clockwise (-1) by encoder or keyboard arrows.
+    /// Return true to swallow the key event.
     /// </summary>
     public event Func<int, bool>? KnobRotated;
+
+    /// <summary>
+    /// Fired in Keyboard mode when the configured open/close hotkey is pressed.
+    /// </summary>
+    public event Func<bool>? KeyboardTogglePressed;
+
+    /// <summary>
+    /// Fired in Keyboard mode when the configured confirm key is pressed while the menu is open.
+    /// </summary>
+    public event Func<bool>? KeyboardConfirmPressed;
 
     /// <summary>
     /// Fired when Escape is pressed.
@@ -82,7 +114,7 @@ public sealed class GlobalKnobHook : IDisposable
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0)
+        if (nCode >= 0 && !IsSuspended)
         {
             var msg = wParam.ToInt32();
             var isKeyDown = msg == WmKeyDown || msg == WmSysKeyDown;
@@ -98,80 +130,188 @@ public sealed class GlobalKnobHook : IDisposable
                     return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
                 }
 
-                switch (hookStruct.VkCode)
+                if (hookStruct.VkCode == VkEscape)
                 {
-                    case VkVolumeMute:
-                        if (isKeyDown)
-                        {
-                            if (_isMuteDown)
-                            {
-                                // Ignore key auto-repeat while holding the knob down
-                                return KnobPressed != null ? (IntPtr)1 : CallNextHookEx(_hookHandle, nCode, wParam, lParam);
-                            }
+                    if (isKeyDown && InvokeHandlers(EscapePressed))
+                    {
+                        return (IntPtr)1;
+                    }
+                    return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+                }
 
-                            _isMuteDown = true;
-                            if (InvokeHandlers(KnobPressed))
-                            {
-                                return (IntPtr)1;
-                            }
-                        }
-                        else
-                        {
-                            _isMuteDown = false;
-                            KnobReleased?.Invoke();
-                            if (KnobPressed != null)
-                            {
-                                // Swallow matching key-up for mute when we own the knob press
-                                return (IntPtr)1;
-                            }
-                        }
-                        break;
-
-                    case VkVolumeUp:
-                        if (isKeyDown)
-                        {
-                            if (InvokeHandlers(KnobRotated, 1))
-                            {
-                                _swallowedVolumeUp = true;
-                                return (IntPtr)1;
-                            }
-                            _swallowedVolumeUp = false;
-                        }
-                        else if (_swallowedVolumeUp)
-                        {
-                            _swallowedVolumeUp = false;
-                            return (IntPtr)1;
-                        }
-                        break;
-
-                    case VkVolumeDown:
-                        if (isKeyDown)
-                        {
-                            if (InvokeHandlers(KnobRotated, -1))
-                            {
-                                _swallowedVolumeDown = true;
-                                return (IntPtr)1;
-                            }
-                            _swallowedVolumeDown = false;
-                        }
-                        else if (_swallowedVolumeDown)
-                        {
-                            _swallowedVolumeDown = false;
-                            return (IntPtr)1;
-                        }
-                        break;
-
-                    case VkEscape:
-                        if (isKeyDown && InvokeHandlers(EscapePressed))
-                        {
-                            return (IntPtr)1;
-                        }
-                        break;
+                if (ControlMode == InputControlMode.Encoder)
+                {
+                    if (HandleEncoderKey(hookStruct.VkCode, isKeyDown))
+                    {
+                        return (IntPtr)1;
+                    }
+                }
+                else
+                {
+                    if (HandleKeyboardModeKey((int)hookStruct.VkCode, isKeyDown))
+                    {
+                        return (IntPtr)1;
+                    }
                 }
             }
         }
 
         return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+    }
+
+    private bool HandleEncoderKey(uint vkCode, bool isKeyDown)
+    {
+        switch (vkCode)
+        {
+            case VkVolumeMute:
+                if (isKeyDown)
+                {
+                    if (_isMuteDown)
+                    {
+                        return KnobPressed != null;
+                    }
+
+                    _isMuteDown = true;
+                    return InvokeHandlers(KnobPressed);
+                }
+                else
+                {
+                    _isMuteDown = false;
+                    KnobReleased?.Invoke();
+                    return KnobPressed != null;
+                }
+
+            case VkVolumeUp:
+                if (isKeyDown)
+                {
+                    if (InvokeHandlers(KnobRotated, 1))
+                    {
+                        _swallowedVolumeUp = true;
+                        return true;
+                    }
+                    _swallowedVolumeUp = false;
+                }
+                else if (_swallowedVolumeUp)
+                {
+                    _swallowedVolumeUp = false;
+                    return true;
+                }
+                break;
+
+            case VkVolumeDown:
+                if (isKeyDown)
+                {
+                    if (InvokeHandlers(KnobRotated, -1))
+                    {
+                        _swallowedVolumeDown = true;
+                        return true;
+                    }
+                    _swallowedVolumeDown = false;
+                }
+                else if (_swallowedVolumeDown)
+                {
+                    _swallowedVolumeDown = false;
+                    return true;
+                }
+                break;
+        }
+
+        return false;
+    }
+
+    private bool HandleKeyboardModeKey(int vkCode, bool isKeyDown)
+    {
+        var b = KeyboardBindings;
+
+        // 1. Open / toggle hotkey (works globally whether menu is open or closed)
+        if (vkCode == b.OpenKeyVk)
+        {
+            if (isKeyDown)
+            {
+                if (_isOpenHotkeyDown)
+                {
+                    return true;
+                }
+
+                if (GetCurrentModifiers() == b.OpenModifiers)
+                {
+                    _isOpenHotkeyDown = true;
+                    return InvokeHandlers(KeyboardTogglePressed);
+                }
+            }
+            else if (_isOpenHotkeyDown)
+            {
+                _isOpenHotkeyDown = false;
+                return true;
+            }
+        }
+
+        // 2. Navigation & confirm keys (ONLY intercepted while the radial menu is open)
+        var isMenuOpen = IsMenuOpenProvider?.Invoke() == true;
+
+        if (vkCode == b.RotateLeftVk)
+        {
+            if (isKeyDown && isMenuOpen)
+            {
+                if (InvokeHandlers(KnobRotated, -1))
+                {
+                    _swallowedLeft = true;
+                    return true;
+                }
+            }
+            else if (!isKeyDown && _swallowedLeft)
+            {
+                _swallowedLeft = false;
+                return true;
+            }
+        }
+
+        if (vkCode == b.RotateRightVk)
+        {
+            if (isKeyDown && isMenuOpen)
+            {
+                if (InvokeHandlers(KnobRotated, 1))
+                {
+                    _swallowedRight = true;
+                    return true;
+                }
+            }
+            else if (!isKeyDown && _swallowedRight)
+            {
+                _swallowedRight = false;
+                return true;
+            }
+        }
+
+        if (vkCode == b.ConfirmVk)
+        {
+            if (isKeyDown && isMenuOpen)
+            {
+                if (_isConfirmKeyDown)
+                {
+                    return true;
+                }
+
+                _isConfirmKeyDown = true;
+                return InvokeHandlers(KeyboardConfirmPressed);
+            }
+            else if (!isKeyDown && _isConfirmKeyDown)
+            {
+                _isConfirmKeyDown = false;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static KeyModifiers GetCurrentModifiers()
+    {
+        var mods = KeyModifiers.None;
+        if ((GetAsyncKeyState(VkControl) & 0x8000) != 0) mods |= KeyModifiers.Ctrl;
+        if ((GetAsyncKeyState(VkMenu) & 0x8000) != 0) mods |= KeyModifiers.Alt;
+        if ((GetAsyncKeyState(VkShift) & 0x8000) != 0) mods |= KeyModifiers.Shift;
+        return mods;
     }
 
     private static bool InvokeHandlers(Func<bool>? handlers)
@@ -263,6 +403,9 @@ public sealed class GlobalKnobHook : IDisposable
         public uint Time;
         public IntPtr DwExtraInfo;
     }
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 
     [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
     private static extern IntPtr SetWindowsHookEx(

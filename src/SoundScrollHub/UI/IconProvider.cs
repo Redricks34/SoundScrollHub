@@ -75,6 +75,7 @@ public sealed class IconProvider
             "home" => CreateHomeIcon(vectorBrush, size),
             "apps" => CreateAppsIcon(vectorBrush, size),
             "folder" => CreateFolderIcon(vectorBrush, size),
+            "input" => CreateInputIcon(vectorBrush, size),
             "add" => CreateAddIcon(vectorBrush, size),
             "trash" => CreateTrashIcon(vectorBrush, size),
             "replace" => CreateReplaceIcon(vectorBrush, size),
@@ -328,6 +329,14 @@ public sealed class IconProvider
             "M 3.5,7 A 1.5,1.5 0 0 1 5,5.5 L 9.5,5.5 L 11.5,8 L 19,8 A 1.5,1.5 0 0 1 20.5,9.5 " +
             "L 20.5,17.5 A 1.5,1.5 0 0 1 19,19 L 5,19 A 1.5,1.5 0 0 1 3.5,17.5 Z",
             brush));
+        return WrapIcon(c, size);
+    }
+
+    private static Viewbox CreateInputIcon(SolidColorBrush brush, double size)
+    {
+        var c = NewCanvas();
+        c.Children.Add(StrokeRect(3.0, 5.5, 18.0, 13.0, 2.0, brush));
+        c.Children.Add(StrokePath("M 7,10 L 7.5,10 M 11.75,10 L 12.25,10 M 16.5,10 L 17,10 M 8,14.5 L 16,14.5", brush));
         return WrapIcon(c, size);
     }
 

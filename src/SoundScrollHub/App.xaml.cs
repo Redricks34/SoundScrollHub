@@ -60,21 +60,52 @@ public partial class App : System.Windows.Application
         _updateService.StateChanged += OnUpdateStateChanged;
 
         _radialMenu = new RadialMenuWindow(_updateService, Shutdown);
+        _radialMenu.InputSettingsChanged += ApplyInputSettingsToHook;
+        _radialMenu.InputHookSuspendRequested += suspended =>
+        {
+            if (_knobHook != null)
+            {
+                _knobHook.IsSuspended = suspended;
+            }
+        };
         InitializeTriggerTimers();
         InitializeTrayIcon();
 
-        _knobHook = new GlobalKnobHook();
+        _knobHook = new GlobalKnobHook
+        {
+            IsMenuOpenProvider = () => _radialMenu?.IsMenuOpen == true
+        };
         _knobHook.KnobPressed += OnKnobPressed;
         _knobHook.KnobReleased += OnKnobReleased;
         _knobHook.KnobRotated += OnKnobRotated;
+        _knobHook.KeyboardTogglePressed += OnKeyboardTogglePressed;
+        _knobHook.KeyboardConfirmPressed += OnKeyboardConfirmPressed;
         _knobHook.EscapePressed += OnEscapePressed;
+        ApplyInputSettingsToHook();
         _knobHook.Install();
+
+        // First-ever launch: ask the user to choose Encoder or Keyboard control.
+        if (!_radialMenu.HasCompletedInputSetup)
+        {
+            _radialMenu.OpenInputSettingsDialog(isFirstRun: true, reopenWheelInSettings: false);
+        }
 
         // Check (and automatically download & apply in release builds) on every launch/autostart.
         if (_radialMenu.IsAutoUpdateEnabled)
         {
             _ = RunStartupAutoUpdateAsync();
         }
+    }
+
+    private void ApplyInputSettingsToHook()
+    {
+        if (_knobHook == null || _radialMenu == null)
+        {
+            return;
+        }
+
+        _knobHook.ControlMode = _radialMenu.CurrentInputControlMode;
+        _knobHook.KeyboardBindings = _radialMenu.CurrentKeyboardBindings.Clone();
     }
 
     private async Task RunStartupAutoUpdateAsync()
@@ -230,6 +261,23 @@ public partial class App : System.Windows.Application
         return true;
     }
 
+    private bool OnKeyboardTogglePressed()
+    {
+        Dispatcher.BeginInvoke(ToggleMenu);
+        return true;
+    }
+
+    private bool OnKeyboardConfirmPressed()
+    {
+        if (_radialMenu == null || !_radialMenu.IsMenuOpen)
+        {
+            return false;
+        }
+
+        Dispatcher.BeginInvoke(() => _radialMenu.HandleConfirmPress());
+        return true;
+    }
+
     private bool OnEscapePressed()
     {
         if (_radialMenu == null || !_radialMenu.IsMenuOpen)
@@ -265,6 +313,7 @@ public partial class App : System.Windows.Application
 
         var contextMenu = new Forms.ContextMenuStrip();
         contextMenu.Items.Add("Toggle Menu", null, (_, _) => ToggleMenu());
+        contextMenu.Items.Add("Control Settings…", null, (_, _) => _radialMenu?.OpenInputSettingsDialog(isFirstRun: false));
         contextMenu.Items.Add(new Forms.ToolStripSeparator());
         contextMenu.Items.Add("Open Themes Folder", null, (_, _) => OpenThemesFolder());
         contextMenu.Items.Add("Create Template Theme", null, (_, _) => CreateTemplateTheme());

@@ -17,6 +17,39 @@ public enum OpenTriggerMode
     Hold
 }
 
+public enum InputControlMode
+{
+    Encoder,
+    Keyboard
+}
+
+[Flags]
+public enum KeyModifiers
+{
+    None = 0,
+    Ctrl = 1,
+    Alt = 2,
+    Shift = 4
+}
+
+public sealed class KeyboardControlBindings
+{
+    public KeyModifiers OpenModifiers { get; set; } = KeyModifiers.Alt;
+    public int OpenKeyVk { get; set; } = 0xC0;      // ~ / Ё (VK_OEM_3)
+    public int RotateLeftVk { get; set; } = 0x25;   // ← (VK_LEFT)
+    public int RotateRightVk { get; set; } = 0x27;  // → (VK_RIGHT)
+    public int ConfirmVk { get; set; } = 0x0D;      // Enter (VK_RETURN)
+
+    public KeyboardControlBindings Clone() => new()
+    {
+        OpenModifiers = OpenModifiers,
+        OpenKeyVk = OpenKeyVk,
+        RotateLeftVk = RotateLeftVk,
+        RotateRightVk = RotateRightVk,
+        ConfirmVk = ConfirmVk
+    };
+}
+
 public sealed class LauncherAppEntry
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -39,8 +72,11 @@ public sealed class AppSettings
         new[] { "mixer", "apps", "folder", "", "exit", "", "", "settings" };
 
     public static List<string> CreateDefaultSettingsSlots() =>
-        new() { "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config", "folder_config", "", "" };
+        new() { "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config", "folder_config", "input", "" };
 
+    public bool HasCompletedInputSetup { get; set; }
+    public InputControlMode InputControlMode { get; set; } = InputControlMode.Encoder;
+    public KeyboardControlBindings KeyboardBindings { get; set; } = new();
     public MenuPositionMode PositionMode { get; set; } = MenuPositionMode.FollowCursor;
     public double PinnedCenterX { get; set; }
     public double PinnedCenterY { get; set; }
@@ -183,10 +219,16 @@ public sealed class SettingsService
             settings.QuickFolderPath = null;
         }
 
+        settings.KeyboardBindings ??= new KeyboardControlBindings();
+        if (settings.KeyboardBindings.OpenKeyVk <= 0) settings.KeyboardBindings.OpenKeyVk = 0xC0;
+        if (settings.KeyboardBindings.RotateLeftVk <= 0) settings.KeyboardBindings.RotateLeftVk = 0x25;
+        if (settings.KeyboardBindings.RotateRightVk <= 0) settings.KeyboardBindings.RotateRightVk = 0x27;
+        if (settings.KeyboardBindings.ConfirmVk <= 0) settings.KeyboardBindings.ConfirmVk = 0x0D;
+
         // Normalize SettingsSlots (ensure all built-in settings exist and length is a multiple of 6)
         var requiredSettings = new[]
         {
-            "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config", "folder_config"
+            "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config", "folder_config", "input"
         };
         settings.SettingsSlots ??= AppSettings.CreateDefaultSettingsSlots();
         for (var i = 0; i < settings.SettingsSlots.Count; i++)

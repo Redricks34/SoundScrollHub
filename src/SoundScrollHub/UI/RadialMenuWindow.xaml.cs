@@ -92,7 +92,8 @@ public partial class RadialMenuWindow : Window
             ["update"] = new("update", "update", "Обновление"),
             ["layout"] = new("layout", "layout", "Раскладка"),
             ["apps_config"] = new("apps_config", "apps", "Приложения"),
-            ["folder_config"] = new("folder_config", "folder", "Папки")
+            ["folder_config"] = new("folder_config", "folder", "Папки"),
+            ["input"] = new("input", "input", "Управление")
         };
 
     private const double CanvasSize = 280.0;
@@ -176,8 +177,14 @@ public partial class RadialMenuWindow : Window
 
     public ThemeManager Theme => _theme;
     public OpenTriggerMode CurrentOpenTriggerMode => _settingsService.Current.OpenTriggerMode;
+    public InputControlMode CurrentInputControlMode => _settingsService.Current.InputControlMode;
+    public KeyboardControlBindings CurrentKeyboardBindings => _settingsService.Current.KeyboardBindings;
+    public bool HasCompletedInputSetup => _settingsService.Current.HasCompletedInputSetup;
     public bool IsAutoUpdateEnabled => _settingsService.Current.AutoUpdateEnabled;
     public bool IsMenuOpen => IsVisible && !_isClosing;
+
+    public event Action? InputSettingsChanged;
+    public event Action<bool>? InputHookSuspendRequested;
 
     private bool CanAnimateOpenClose =>
         _settingsService.Current.OpenCloseAnimationEnabled && SystemParameters.ClientAreaAnimation;
@@ -1341,6 +1348,66 @@ public partial class RadialMenuWindow : Window
             case "folder_config":
                 EnterFoldersConfigMenu();
                 break;
+
+            case "input":
+                OpenInputSettingsDialog(isFirstRun: false, reopenWheelInSettings: true);
+                break;
+        }
+    }
+
+    public void OpenInputSettingsDialog(bool isFirstRun, bool reopenWheelInSettings = false)
+    {
+        if (IsVisible)
+        {
+            Hide();
+        }
+
+        InputHookSuspendRequested?.Invoke(true);
+        try
+        {
+            var dlg = new InputSettingsWindow(
+                _settingsService.Current.InputControlMode,
+                _settingsService.Current.KeyboardBindings,
+                isFirstRun);
+
+            var accepted = dlg.ShowDialog() == true;
+            if (accepted || isFirstRun)
+            {
+                if (accepted)
+                {
+                    _settingsService.Current.InputControlMode = dlg.SelectedMode;
+                    _settingsService.Current.KeyboardBindings = dlg.SelectedBindings;
+                }
+                _settingsService.Current.HasCompletedInputSetup = true;
+                _settingsService.Save();
+                InputSettingsChanged?.Invoke();
+            }
+        }
+        finally
+        {
+            InputHookSuspendRequested?.Invoke(false);
+        }
+
+        if (reopenWheelInSettings)
+        {
+            _isClosing = false;
+            _isSwitchingMenu = false;
+            _mode = MenuViewMode.SettingsMenu;
+            _pageDirection = PageScrollDirection.None;
+            var slots = _settingsService.Current.SettingsSlots;
+            var idx = slots.FindIndex(s => string.Equals(s, "input", StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                (_settingsPage, _selectedIndex) = GetItemLocation(slots.Count, idx);
+            }
+            else
+            {
+                _settingsPage = 0;
+                _selectedIndex = 0;
+            }
+            RenderCurrentView();
+            Show();
+            Win32Helper.BringToTopMostNoActivate(this);
         }
     }
 
@@ -2882,6 +2949,7 @@ public partial class RadialMenuWindow : Window
                         "layout" => "мышкой",
                         "apps_config" => $"{_settingsService.Current.LauncherApps.Count}",
                         "folder_config" => $"{_settingsService.Current.QuickFolders.Count}",
+                        "input" => _settingsService.Current.InputControlMode == InputControlMode.Keyboard ? "Клавиатура" : "Энкодер",
                         _ => null
                     };
                     return (entry.Title, sub);
