@@ -6,11 +6,13 @@ using System.Windows.Shapes;
 namespace SoundScrollHub.UI;
 
 /// <summary>
-/// Resolves UI icons by checking %AppData%\SoundScrollHub\theme\icons\<name>.(png|jpg|bmp) first,
-/// and falling back to built-in crisp flat vector icons when no custom image is present.
+/// Resolves UI icons by checking the active theme pack's icons/&lt;name&gt;.(png|jpg|bmp) first,
+/// and falling back to the built-in unified 24x24 geometric outline family (1.75 stroke, round caps/joins).
 /// </summary>
 public sealed class IconProvider
 {
+    private const double MasterStroke = 1.75;
+
     private readonly ThemeManager _theme;
     private readonly Dictionary<string, ImageSource?> _customIconCache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -64,8 +66,8 @@ public sealed class IconProvider
             "appear" => CreateAppearIcon(vectorBrush, size),
             "popout" => CreatePopOutIcon(vectorBrush, size),
             "trigger" => CreateTriggerIcon(vectorBrush, size),
-            "tap1" => CreateTapCountIcon("1×", vectorBrush, size),
-            "tap2" => CreateTapCountIcon("2×", vectorBrush, size),
+            "tap1" => CreateTap1Icon(vectorBrush, size),
+            "tap2" => CreateTap2Icon(vectorBrush, size),
             "hold" => CreateHoldIcon(vectorBrush, size),
             "update" => CreateUpdateIcon(vectorBrush, size),
             "autoupdate" => CreateAutoUpdateIcon(vectorBrush, size),
@@ -75,7 +77,7 @@ public sealed class IconProvider
             "add" => CreateAddIcon(vectorBrush, size),
             "trash" => CreateTrashIcon(vectorBrush, size),
             "replace" => CreateReplaceIcon(vectorBrush, size),
-            "back" => CreateBackSymbol(vectorBrush, size),
+            "back" => CreateBackIcon(vectorBrush, size),
             _ => CreateFallbackText(iconName, vectorBrush, size)
         };
     }
@@ -93,21 +95,6 @@ public sealed class IconProvider
         return loaded;
     }
 
-    private FrameworkElement CreateBackSymbol(SolidColorBrush brush, double size)
-    {
-        return new TextBlock
-        {
-            Text = "↩",
-            Foreground = brush,
-            FontFamily = _theme.SymbolFont,
-            FontSize = Math.Max(14, size * 0.78),
-            FontWeight = FontWeights.Bold,
-            TextAlignment = TextAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false
-        };
-    }
-
     private FrameworkElement CreateFallbackText(string text, SolidColorBrush brush, double size)
     {
         return new TextBlock
@@ -115,282 +102,114 @@ public sealed class IconProvider
             Text = text,
             Foreground = brush,
             FontFamily = _theme.UiFont,
-            FontSize = Math.Max(12, size * 0.65),
-            FontWeight = FontWeights.SemiBold,
+            FontSize = Math.Max(11, size * 0.6),
+            FontWeight = FontWeights.Medium,
             TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false
         };
     }
 
+    // --- Unified 24x24 geometric outline icon family (MasterStroke = 1.75) ---
+
     private static Viewbox CreateSpeakerIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 3,9 L 7.5,9 L 13,4.5 L 13,19.5 L 7.5,15 L 3,15 Z"),
-            Fill = brush
-        });
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 16,8.5 A 4.8,4.8 0 0 1 16,15.5"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        });
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 18.8,6 A 8.2,8.2 0 0 1 18.8,18"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        });
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 3.5,9.5 L 7.5,9.5 L 12.5,5 L 12.5,19 L 7.5,14.5 L 3.5,14.5 Z", brush));
+        c.Children.Add(StrokePath("M 15.8,8.8 A 4.6,4.6 0 0 1 15.8,15.2", brush));
+        c.Children.Add(StrokePath("M 18.6,6 A 8.4,8.4 0 0 1 18.6,18", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateExitDoorIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 13,4 L 5,4 L 5,20 L 13,20"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        });
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 10,12 L 20,12"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        });
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 16.5,8.5 L 20.2,12 L 16.5,15.5"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        });
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 13,4 L 6,4 A 2,2 0 0 0 4,6 L 4,18 A 2,2 0 0 0 6,20 L 13,20", brush));
+        c.Children.Add(StrokePath("M 10,12 L 20,12", brush));
+        c.Children.Add(StrokePath("M 16.5,8.5 L 20,12 L 16.5,15.5", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateGearIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        const double toothW = 3.6;
-        const double toothH = 4.0;
-        const double toothTop = 1.8;
-        const double toothLeft = 12.0 - (toothW / 2.0);
-
-        for (var i = 0; i < 8; i++)
-        {
-            var angle = i * 45.0;
-            var tooth = new System.Windows.Shapes.Rectangle
-            {
-                Width = toothW,
-                Height = toothH,
-                RadiusX = 0.8,
-                RadiusY = 0.8,
-                Fill = brush
-            };
-            Canvas.SetLeft(tooth, toothLeft);
-            Canvas.SetTop(tooth, toothTop);
-            tooth.RenderTransform = new RotateTransform(angle, toothW / 2.0, 12.0 - toothTop);
-            canvas.Children.Add(tooth);
-        }
-
-        const double ringSize = 14.4;
-        var ring = new Ellipse
-        {
-            Width = ringSize,
-            Height = ringSize,
-            Fill = System.Windows.Media.Brushes.Transparent,
-            Stroke = brush,
-            StrokeThickness = 3.4
-        };
-        Canvas.SetLeft(ring, 12.0 - (ringSize / 2.0));
-        Canvas.SetTop(ring, 12.0 - (ringSize / 2.0));
-        canvas.Children.Add(ring);
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        // Continuous symmetric 8-tooth precision gear contour + inner axle ring
+        c.Children.Add(StrokePath(
+            "M 10.35,5.4 L 10.67,3.1 L 13.33,3.1 L 13.65,5.4 L 15.5,6.17 L 17.35,4.77 L 19.23,6.65 L 17.83,8.5 " +
+            "L 18.6,10.35 L 20.9,10.67 L 20.9,13.33 L 18.6,13.65 L 17.83,15.5 L 19.23,17.35 L 17.35,19.23 L 15.5,17.83 " +
+            "L 13.65,18.6 L 13.33,20.9 L 10.67,20.9 L 10.35,18.6 L 8.5,17.83 L 6.65,19.23 L 4.77,17.35 L 6.17,15.5 " +
+            "L 5.4,13.65 L 3.1,13.33 L 3.1,10.67 L 5.4,10.35 L 6.17,8.5 L 4.77,6.65 L 6.65,4.77 L 8.5,6.17 Z",
+            brush));
+        c.Children.Add(StrokeCircle(12, 12, 3.0, brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreatePinIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 12,3 C 8.1,3 5,6.1 5,10 C 5,15.2 12,21 12,21 C 12,21 19,15.2 19,10 C 19,6.1 15.9,3 12,3 Z"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeLineJoin = PenLineJoin.Round,
-            Fill = System.Windows.Media.Brushes.Transparent
-        });
-
-        var dot = new Ellipse { Width = 5.0, Height = 5.0, Fill = brush };
-        Canvas.SetLeft(dot, 9.5);
-        Canvas.SetTop(dot, 7.5);
-        canvas.Children.Add(dot);
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 12,21 C 12,21 18.5,15.2 18.5,10 A 6.5,6.5 0 1 0 5.5,10 C 5.5,15.2 12,21 12,21 Z", brush));
+        c.Children.Add(StrokeCircle(12, 10, 2.3, brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateCursorIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 6,4 L 6,19 L 10.5,14.8 L 13.8,20.5 L 16.2,19.2 L 13,13.6 L 18.5,13.2 Z"),
-            Fill = brush
-        });
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 5.5,4 L 18.5,10.8 L 12.8,12.6 L 11,18.5 Z", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateCheckIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 4.5,12.5 L 9.5,17.5 L 19.5,6.5"),
-            Stroke = brush,
-            StrokeThickness = 2.5,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        });
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 4.5,12.5 L 9.5,17.5 L 19.5,6.5", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateCrossIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 6,6 L 18,18 M 18,6 L 6,18"),
-            Stroke = brush,
-            StrokeThickness = 2.4,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        });
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 6,6 L 18,18 M 18,6 L 6,18", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreatePowerIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 12,3.5 L 12,11.5"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        });
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 16.6,6.4 A 7.2,7.2 0 1 1 7.4,6.4"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        });
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 12,3.5 L 12,11.5", brush));
+        c.Children.Add(StrokePath("M 17.2,6.6 A 7.5,7.5 0 1 1 6.8,6.6", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateShieldIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 12,3 L 19,6 L 19,12.2 C 19,16.4 15.9,19.6 12,21 C 8.1,19.6 5,16.4 5,12.2 L 5,6 Z"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeLineJoin = PenLineJoin.Round,
-            Fill = System.Windows.Media.Brushes.Transparent
-        });
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 9,12 L 11.2,14.2 L 15.5,9.8"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        });
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 12,3.5 L 19,6.2 L 19,12 C 19,16.4 15.8,19.4 12,20.8 C 8.2,19.4 5,16.4 5,12 L 5,6.2 Z", brush));
+        c.Children.Add(StrokePath("M 9,12.2 L 11.2,14.4 L 15.5,10", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateStepDialIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        var bar1 = new System.Windows.Shapes.Rectangle { Width = 3.6, Height = 6.0, RadiusX = 1.0, RadiusY = 1.0, Fill = brush };
-        Canvas.SetLeft(bar1, 4.0);
-        Canvas.SetTop(bar1, 14.0);
-        canvas.Children.Add(bar1);
-
-        var bar2 = new System.Windows.Shapes.Rectangle { Width = 3.6, Height = 10.5, RadiusX = 1.0, RadiusY = 1.0, Fill = brush };
-        Canvas.SetLeft(bar2, 10.2);
-        Canvas.SetTop(bar2, 9.5);
-        canvas.Children.Add(bar2);
-
-        var bar3 = new System.Windows.Shapes.Rectangle { Width = 3.6, Height = 15.0, RadiusX = 1.0, RadiusY = 1.0, Fill = brush };
-        Canvas.SetLeft(bar3, 16.4);
-        Canvas.SetTop(bar3, 5.0);
-        canvas.Children.Add(bar3);
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 4.5,18.5 L 9.5,18.5 L 9.5,13.5 L 14.5,13.5 L 14.5,8.5 L 19.5,8.5", brush));
+        c.Children.Add(StrokePath("M 17,6 L 19.5,8.5 L 17,11", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateThemeIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        // Minimalist layered swatch / palette icon
-        var palette = new Path
-        {
-            Data = Geometry.Parse("M 12,3 C 7,3 3,7 3,12 C 3,17 7,21 12,21 C 13.4,21 14.4,20 14.4,18.8 C 14.4,18.2 14.2,17.7 13.8,17.3 C 13.5,16.9 13.3,16.5 13.3,16 C 13.3,14.9 14.2,14 15.3,14 L 17.5,14 C 19.5,14 21,12.5 21,10.5 C 21,6.2 17,3 12,3 Z"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeLineJoin = PenLineJoin.Round,
-            Fill = System.Windows.Media.Brushes.Transparent
-        };
-        canvas.Children.Add(palette);
-
-        var dots = new (double x, double y)[] { (8.2, 10.2), (10.8, 7.2), (14.8, 7.8) };
-        foreach (var (x, y) in dots)
-        {
-            var dot = new Ellipse { Width = 2.6, Height = 2.6, Fill = brush };
-            Canvas.SetLeft(dot, x - 1.3);
-            Canvas.SetTop(dot, y - 1.3);
-            canvas.Children.Add(dot);
-        }
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath(
+            "M 12,3.5 C 7.3,3.5 3.5,7.3 3.5,12 C 3.5,16.7 7.3,20.5 12,20.5 " +
+            "C 13.3,20.5 14.3,19.6 14.3,18.4 C 14.3,17.8 14.1,17.3 13.7,16.9 " +
+            "C 13.4,16.6 13.2,16.1 13.2,15.6 C 13.2,14.5 14.1,13.6 15.2,13.6 " +
+            "L 17.2,13.6 C 19.1,13.6 20.5,12.2 20.5,10.3 C 20.5,6.4 16.7,3.5 12,3.5 Z",
+            brush));
+        c.Children.Add(FillDot(7.8, 10.8, 0.9, brush));
+        c.Children.Add(FillDot(10.6, 7.5, 0.9, brush));
+        c.Children.Add(FillDot(15.0, 8.2, 0.9, brush));
+        return WrapIcon(c, size);
     }
 
     /// <summary>
@@ -398,359 +217,218 @@ public sealed class IconProvider
     /// </summary>
     public static FrameworkElement CreateDefaultThemeBadge(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        // Outer ring representing the standard 8-petal wheel
-        var outer = new Ellipse
-        {
-            Width = 18.0,
-            Height = 18.0,
-            Fill = System.Windows.Media.Brushes.Transparent,
-            Stroke = brush,
-            StrokeThickness = 2.0
-        };
-        Canvas.SetLeft(outer, 3.0);
-        Canvas.SetTop(outer, 3.0);
-        canvas.Children.Add(outer);
-
-        // 4 subtle cardinal spokes + solid center hub dot
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 12,3 L 12,7.5 M 12,16.5 L 12,21 M 3,12 L 7.5,12 M 16.5,12 L 21,12"),
-            Stroke = brush,
-            StrokeThickness = 1.6,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        });
-
-        var centerDot = new Ellipse
-        {
-            Width = 5.4,
-            Height = 5.4,
-            Fill = brush
-        };
-        Canvas.SetLeft(centerDot, 9.3);
-        Canvas.SetTop(centerDot, 9.3);
-        canvas.Children.Add(centerDot);
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokeCircle(12, 12, 8.5, brush));
+        c.Children.Add(StrokeCircle(12, 12, 3.0, brush));
+        c.Children.Add(StrokePath("M 12,3.5 L 12,9 M 12,15 L 12,20.5 M 3.5,12 L 9,12 M 15,12 L 20.5,12", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateAnimationIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        // Motion trail arcs + moving circle
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 4,15 A 7,7 0 0 1 11,8"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        });
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 5,19 A 10,10 0 0 1 14,10"),
-            Stroke = brush,
-            StrokeThickness = 1.6,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        });
-
-        var orb = new Ellipse
-        {
-            Width = 8.0,
-            Height = 8.0,
-            Fill = brush
-        };
-        Canvas.SetLeft(orb, 12.5);
-        Canvas.SetTop(orb, 4.5);
-        canvas.Children.Add(orb);
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokeCircle(15.5, 8.5, 4.0, brush));
+        c.Children.Add(StrokePath("M 5.5,13.5 A 7.5,7.5 0 0 1 9.5,7.8", brush));
+        c.Children.Add(StrokePath("M 4.5,18.5 A 11,11 0 0 1 11.5,12.5", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateAppearIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        // Bursting rays from a central dot (open/close fan-out)
-        var center = new Ellipse { Width = 6.0, Height = 6.0, Fill = brush };
-        Canvas.SetLeft(center, 9.0);
-        Canvas.SetTop(center, 9.0);
-        canvas.Children.Add(center);
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 12,3 L 12,6.2 M 12,17.8 L 12,21 M 3,12 L 6.2,12 M 17.8,12 L 21,12 M 5.6,5.6 L 7.9,7.9 M 16.1,16.1 L 18.4,18.4 M 18.4,5.6 L 16.1,7.9 M 7.9,16.1 L 5.6,18.4"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        });
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokeCircle(12, 12, 2.6, brush));
+        c.Children.Add(StrokePath(
+            "M 12,6.4 L 12,3.2 M 15.96,8.04 L 18.22,5.78 M 17.6,12 L 20.8,12 M 15.96,15.96 L 18.22,18.22 " +
+            "M 12,17.6 L 12,20.8 M 8.04,15.96 L 5.78,18.22 M 6.4,12 L 3.2,12 M 8.04,8.04 L 5.78,5.78",
+            brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreatePopOutIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        // Arrow sliding outward from an arc (petal pop-out)
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 5,17 A 10,10 0 0 1 19,17"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        });
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 12,13 L 12,4.5 M 8.5,8 L 12,4.5 L 15.5,8"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        });
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 5,18 A 9.5,9.5 0 0 1 19,18", brush));
+        c.Children.Add(StrokePath("M 12,13.5 L 12,4.5 M 8.5,8 L 12,4.5 L 15.5,8", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateTriggerIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        // Minimalist push-button / knob press icon (down arrow onto a button bar)
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 12,3.5 L 12,13.5 M 8.5,10 L 12,13.5 L 15.5,10"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        });
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 5,18.5 L 19,18.5"),
-            Stroke = brush,
-            StrokeThickness = 2.4,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        });
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 12,4 L 12,14 M 8.5,10.5 L 12,14 L 15.5,10.5", brush));
+        c.Children.Add(StrokePath("M 5,19 L 19,19", brush));
+        return WrapIcon(c, size);
     }
 
-    private FrameworkElement CreateTapCountIcon(string label, SolidColorBrush brush, double size)
+    private static Viewbox CreateTap1Icon(SolidColorBrush brush, double size)
     {
-        return new TextBlock
-        {
-            Text = label,
-            Foreground = brush,
-            FontFamily = _theme.UiFont,
-            FontSize = Math.Max(13, size * 0.68),
-            FontWeight = FontWeights.Bold,
-            TextAlignment = TextAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false
-        };
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 5.5,8.5 L 8.5,6.5 L 8.5,17.5 M 6,17.5 L 11,17.5", brush));
+        c.Children.Add(StrokePath("M 14.5,10.5 L 19.5,15.5 M 19.5,10.5 L 14.5,15.5", brush));
+        return WrapIcon(c, size);
+    }
+
+    private static Viewbox CreateTap2Icon(SolidColorBrush brush, double size)
+    {
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 5,9.2 A 2.8,2.8 0 0 1 10.6,9.2 C 10.6,11.6 5,14.5 5,17.5 L 11,17.5", brush));
+        c.Children.Add(StrokePath("M 14.5,10.5 L 19.5,15.5 M 19.5,10.5 L 14.5,15.5", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateHoldIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        // Outer timer arc + solid inner press dot (represents hold duration)
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 12,3.5 A 8.5,8.5 0 1 1 5.2,17.2"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        });
-
-        var dot = new Ellipse { Width = 7.0, Height = 7.0, Fill = brush };
-        Canvas.SetLeft(dot, 8.5);
-        Canvas.SetTop(dot, 8.5);
-        canvas.Children.Add(dot);
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 12,3.5 A 8.5,8.5 0 1 1 5.2,17.1", brush));
+        c.Children.Add(StrokeCircle(12, 12, 3.2, brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateUpdateIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        // Downward download arrow
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 12,4 L 12,15 M 8,11.5 L 12,15.5 L 16,11.5"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        });
-
-        // Bottom tray bar
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 5,16.5 L 5,19.5 L 19,19.5 L 19,16.5"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        });
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 12,4 L 12,14.5 M 8.2,10.8 L 12,14.6 L 15.8,10.8", brush));
+        c.Children.Add(StrokePath("M 4.5,16.5 L 4.5,18.5 A 1.5,1.5 0 0 0 6,20 L 18,20 A 1.5,1.5 0 0 0 19.5,18.5 L 19.5,16.5", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateAutoUpdateIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        // Two opposing circular refresh arcs
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 5.5,10 A 7,7 0 0 1 17.5,7.2 M 18,4.2 L 18,7.6 L 14.6,7.6"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        });
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 18.5,14 A 7,7 0 0 1 6.5,16.8 M 6,19.8 L 6,16.4 L 9.4,16.4"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        });
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 5,11 A 7.2,7.2 0 0 1 17.8,7.2 M 18.2,4.2 L 18.2,7.6 L 14.8,7.6", brush));
+        c.Children.Add(StrokePath("M 19,13 A 7.2,7.2 0 0 1 6.2,16.8 M 5.8,19.8 L 5.8,16.4 L 9.2,16.4", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateLayoutIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        // 4 clean rounded grid tiles representing customizable slot layout
-        var positions = new (double x, double y)[] { (4, 4), (13.5, 4), (4, 13.5), (13.5, 13.5) };
-        foreach (var (x, y) in positions)
-        {
-            var tile = new System.Windows.Shapes.Rectangle
-            {
-                Width = 6.5,
-                Height = 6.5,
-                RadiusX = 1.6,
-                RadiusY = 1.6,
-                Fill = System.Windows.Media.Brushes.Transparent,
-                Stroke = brush,
-                StrokeThickness = 2.0
-            };
-            Canvas.SetLeft(tile, x);
-            Canvas.SetTop(tile, y);
-            canvas.Children.Add(tile);
-        }
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokeRect(4.5, 4.5, 5.5, 5.5, 1.4, brush));
+        c.Children.Add(StrokeRect(4.5, 14.0, 5.5, 5.5, 1.4, brush));
+        c.Children.Add(StrokeRect(14.0, 14.0, 5.5, 5.5, 1.4, brush));
+        c.Children.Add(StrokeRect(14.3, 4.8, 4.8, 4.8, 1.1, brush, rotateDeg: 45.0));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateHomeIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 4,11 L 12,4 L 20,11 M 6.5,9.5 L 6.5,19.5 L 17.5,19.5 L 17.5,9.5"),
-            Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        });
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 4,11 L 12,4 L 20,11", brush));
+        c.Children.Add(StrokePath("M 6.5,9.5 L 6.5,18.5 A 1.5,1.5 0 0 0 8,20 L 16,20 A 1.5,1.5 0 0 0 17.5,18.5 L 17.5,9.5", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateAppsIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        // 3x3 crisp app launcher dots
-        double[] coords = { 5.5, 12.0, 18.5 };
-        foreach (var y in coords)
-        {
-            foreach (var x in coords)
-            {
-                var dot = new Ellipse { Width = 3.6, Height = 3.6, Fill = brush };
-                Canvas.SetLeft(dot, x - 1.8);
-                Canvas.SetTop(dot, y - 1.8);
-                canvas.Children.Add(dot);
-            }
-        }
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokeRect(4.5, 4.5, 6.0, 6.0, 1.6, brush));
+        c.Children.Add(StrokeRect(13.5, 4.5, 6.0, 6.0, 1.6, brush));
+        c.Children.Add(StrokeRect(4.5, 13.5, 6.0, 6.0, 1.6, brush));
+        c.Children.Add(StrokeRect(13.5, 13.5, 6.0, 6.0, 1.6, brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateAddIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 12,5 L 12,19 M 5,12 L 19,12"),
-            Stroke = brush,
-            StrokeThickness = 2.4,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round
-        });
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 12,5 L 12,19 M 5,12 L 19,12", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateTrashIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
-
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M 4.5,7 L 19.5,7 M 9,7 L 9,4.5 L 15,4.5 L 15,7 M 6.5,7 L 7.5,19.5 L 16.5,19.5 L 17.5,7 M 10,10.5 L 10,16 M 14,10.5 L 14,16"),
-            Stroke = brush,
-            StrokeThickness = 1.9,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        });
-
-        return WrapIcon(canvas, size);
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 4.5,7 L 19.5,7 M 9,7 L 9,5 A 1,1 0 0 1 10,4 L 14,4 A 1,1 0 0 1 15,5 L 15,7", brush));
+        c.Children.Add(StrokePath("M 6.5,7 L 7.4,18.6 A 1.5,1.5 0 0 0 8.9,20 L 15.1,20 A 1.5,1.5 0 0 0 16.6,18.6 L 17.5,7", brush));
+        c.Children.Add(StrokePath("M 10.2,11 L 10.2,16 M 13.8,11 L 13.8,16", brush));
+        return WrapIcon(c, size);
     }
 
     private static Viewbox CreateReplaceIcon(SolidColorBrush brush, double size)
     {
-        var canvas = new Canvas { Width = 24, Height = 24 };
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 5,8.5 L 19,8.5 M 15.5,5 L 19,8.5 L 15.5,12", brush));
+        c.Children.Add(StrokePath("M 19,15.5 L 5,15.5 M 8.5,12 L 5,15.5 L 8.5,19", brush));
+        return WrapIcon(c, size);
+    }
 
-        canvas.Children.Add(new Path
+    private static Viewbox CreateBackIcon(SolidColorBrush brush, double size)
+    {
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 9,5.5 L 4.5,10 L 9,14.5", brush));
+        c.Children.Add(StrokePath("M 4.5,10 L 14.5,10 A 4.5,4.5 0 0 1 14.5,19 L 11,19", brush));
+        return WrapIcon(c, size);
+    }
+
+    // --- Geometry primitives ---
+
+    private static Canvas NewCanvas() => new() { Width = 24, Height = 24 };
+
+    private static Path StrokePath(string data, SolidColorBrush brush) => new()
+    {
+        Data = Geometry.Parse(data),
+        Stroke = brush,
+        StrokeThickness = MasterStroke,
+        StrokeStartLineCap = PenLineCap.Round,
+        StrokeEndLineCap = PenLineCap.Round,
+        StrokeLineJoin = PenLineJoin.Round,
+        Fill = System.Windows.Media.Brushes.Transparent
+    };
+
+    private static Ellipse StrokeCircle(double cx, double cy, double r, SolidColorBrush brush)
+    {
+        var el = new Ellipse
         {
-            Data = Geometry.Parse("M 5,9 L 18,9 M 14.5,5.5 L 18.2,9 L 14.5,12.5 M 19,15 L 6,15 M 9.5,11.5 L 5.8,15 L 9.5,18.5"),
+            Width = r * 2.0,
+            Height = r * 2.0,
+            Fill = System.Windows.Media.Brushes.Transparent,
             Stroke = brush,
-            StrokeThickness = 2.0,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        });
+            StrokeThickness = MasterStroke
+        };
+        Canvas.SetLeft(el, cx - r);
+        Canvas.SetTop(el, cy - r);
+        return el;
+    }
 
-        return WrapIcon(canvas, size);
+    private static Ellipse FillDot(double cx, double cy, double r, SolidColorBrush brush)
+    {
+        var el = new Ellipse
+        {
+            Width = r * 2.0,
+            Height = r * 2.0,
+            Fill = brush
+        };
+        Canvas.SetLeft(el, cx - r);
+        Canvas.SetTop(el, cy - r);
+        return el;
+    }
+
+    private static System.Windows.Shapes.Rectangle StrokeRect(
+        double x,
+        double y,
+        double w,
+        double h,
+        double rx,
+        SolidColorBrush brush,
+        double rotateDeg = 0.0)
+    {
+        var rect = new System.Windows.Shapes.Rectangle
+        {
+            Width = w,
+            Height = h,
+            RadiusX = rx,
+            RadiusY = rx,
+            Fill = System.Windows.Media.Brushes.Transparent,
+            Stroke = brush,
+            StrokeThickness = MasterStroke
+        };
+        Canvas.SetLeft(rect, x);
+        Canvas.SetTop(rect, y);
+        if (Math.Abs(rotateDeg) > 0.01)
+        {
+            rect.RenderTransform = new RotateTransform(rotateDeg, w / 2.0, h / 2.0);
+        }
+        return rect;
     }
 
     private static Viewbox WrapIcon(Canvas canvas, double size)
