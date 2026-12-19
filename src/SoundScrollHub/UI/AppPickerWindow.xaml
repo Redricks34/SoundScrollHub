@@ -13,8 +13,10 @@
         Topmost="True"
         Background="#141415"
         Foreground="#EDEDED"
-        FontFamily="Segoe UI Variable Display, Bahnschrift, Segoe UI"
-        TextOptions.TextFormattingMode="Ideal">
+        FontFamily="Segoe UI Variable Text, Segoe UI"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
+        UseLayoutRounding="True">
 
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="44"

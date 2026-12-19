@@ -30,9 +30,9 @@ public sealed class ThemeConfig
     public string DialTrackColor { get; set; } = "#FF26262A";
 
     // Typography
-    public string FontFamily { get; set; } = "Segoe UI Variable Display, Bahnschrift, Segoe UI";
-    public double CenterTitleFontSize { get; set; } = 11.5;
-    public double CenterSubtitleFontSize { get; set; } = 10.5;
+    public string FontFamily { get; set; } = "Segoe UI Variable Text, Segoe UI";
+    public double CenterTitleFontSize { get; set; } = 11.0;
+    public double CenterSubtitleFontSize { get; set; } = 10.0;
     public double DialValueFontSize { get; set; } = 26.0;
 
     // Geometry (8-petal standard)
@@ -206,7 +206,7 @@ public sealed class ThemeManager
 
         UiFont = new System.Windows.Media.FontFamily(
             string.IsNullOrWhiteSpace(Config.FontFamily)
-                ? "Segoe UI Variable Display, Bahnschrift, Segoe UI"
+                ? "Segoe UI Variable Text, Segoe UI"
                 : Config.FontFamily);
 
         LoadCustomPetalAssets();

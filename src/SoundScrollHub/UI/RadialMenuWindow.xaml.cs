@@ -2396,7 +2396,7 @@ public partial class RadialMenuWindow : Window
 
         var (title, subtitle) = GetCurrentCenterReadout();
 
-        _centerTitleBlock.Text = title;
+        ApplyFittedCenterTitle(title);
         _centerTitleBlock.Visibility = string.IsNullOrWhiteSpace(title)
             ? Visibility.Collapsed
             : Visibility.Visible;
@@ -2405,6 +2405,55 @@ public partial class RadialMenuWindow : Window
         _centerSubtitleBlock.Visibility = string.IsNullOrWhiteSpace(subtitle)
             ? Visibility.Collapsed
             : Visibility.Visible;
+    }
+
+    private void ApplyFittedCenterTitle(string title)
+    {
+        if (_centerTitleBlock == null)
+        {
+            return;
+        }
+
+        var maxWidth = (_theme.Config.CenterCircleRadius * 2.0) - 10.0;
+        var baseSize = _theme.Config.CenterTitleFontSize;
+        var chosenSize = baseSize;
+        var hasSpaces = title.Contains(' ');
+        var longestWord = hasSpaces
+            ? title.Split(' ', StringSplitOptions.RemoveEmptyEntries).OrderByDescending(w => w.Length).FirstOrDefault() ?? title
+            : title;
+
+        if (!string.IsNullOrWhiteSpace(longestWord))
+        {
+            var typeface = new Typeface(_theme.UiFont, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
+            var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+
+            while (chosenSize > 8.5)
+            {
+                var ft = new FormattedText(
+                    longestWord,
+                    System.Globalization.CultureInfo.CurrentUICulture,
+                    System.Windows.FlowDirection.LeftToRight,
+                    typeface,
+                    chosenSize,
+                    _theme.TextBrush,
+                    new NumberSubstitution(),
+                    TextFormattingMode.Display,
+                    dpi);
+
+                if (ft.WidthIncludingTrailingWhitespace <= maxWidth)
+                {
+                    break;
+                }
+
+                chosenSize -= 0.5;
+            }
+        }
+
+        _centerTitleBlock.FontSize = chosenSize;
+        _centerTitleBlock.LineHeight = chosenSize + 2.5;
+        _centerTitleBlock.TextWrapping = hasSpaces ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        _centerTitleBlock.TextTrimming = hasSpaces ? TextTrimming.None : TextTrimming.CharacterEllipsis;
+        _centerTitleBlock.Text = title;
     }
 
     private (string Title, string? Subtitle) GetCurrentCenterReadout()
@@ -4041,7 +4090,7 @@ public partial class RadialMenuWindow : Window
         Canvas.SetLeft(centerGrid, Center - centerR);
         Canvas.SetTop(centerGrid, Center - centerR);
 
-        var textMaxWidth = diameter - 14.0;
+        var textMaxWidth = diameter - 10.0;
         var stack = new StackPanel
         {
             Orientation = System.Windows.Controls.Orientation.Vertical,
