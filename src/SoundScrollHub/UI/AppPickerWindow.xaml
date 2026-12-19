@@ -3,21 +3,21 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="Выбор приложения — SoundScrollHub"
-        Width="540"
+        Width="520"
         Height="560"
-        MinWidth="460"
-        MinHeight="420"
+        MinWidth="440"
+        MinHeight="400"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         ResizeMode="CanResize"
         Topmost="True"
-        Background="#0F1117"
-        Foreground="#F4F4F6"
+        Background="#141415"
+        Foreground="#EDEDED"
         FontFamily="Segoe UI Variable Display, Bahnschrift, Segoe UI"
         TextOptions.TextFormattingMode="Ideal">
 
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="42"
+        <shell:WindowChrome CaptionHeight="44"
                             CornerRadius="0"
                             GlassFrameThickness="0"
                             ResizeBorderThickness="6"
@@ -25,23 +25,72 @@
     </shell:WindowChrome.WindowChrome>
 
     <Window.Resources>
-        <SolidColorBrush x:Key="BgPanelBrush" Color="#151822"/>
-        <SolidColorBrush x:Key="BgCardBrush" Color="#1C202D"/>
-        <SolidColorBrush x:Key="BgCardHoverBrush" Color="#252A3B"/>
-        <SolidColorBrush x:Key="BorderBrushSubtle" Color="#252A3A"/>
-        <SolidColorBrush x:Key="BorderBrushStrong" Color="#373F56"/>
-        <SolidColorBrush x:Key="AccentBrush" Color="#F59E0B"/>
-        <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F4F4F6"/>
-        <SolidColorBrush x:Key="TextMutedBrush" Color="#9AA1B2"/>
+        <!-- Unified Graphite Ramp (matches Default wheel) -->
+        <SolidColorBrush x:Key="BgDeepBrush" Color="#0F0F10"/>
+        <SolidColorBrush x:Key="BgPageBrush" Color="#141415"/>
+        <SolidColorBrush x:Key="BgCardBrush" Color="#19191B"/>
+        <SolidColorBrush x:Key="BgRaisedBrush" Color="#232325"/>
+        <SolidColorBrush x:Key="BgRaisedHoverBrush" Color="#2A2A2D"/>
+        <SolidColorBrush x:Key="HairlineSubtleBrush" Color="#14EDEDED"/>
+        <SolidColorBrush x:Key="HairlineBrush" Color="#1FEDEDED"/>
+        <SolidColorBrush x:Key="AccentBrush" Color="#E59500"/>
+        <SolidColorBrush x:Key="TextPrimaryBrush" Color="#EDEDED"/>
+        <SolidColorBrush x:Key="TextSecondaryBrush" Color="#A1A1A6"/>
+        <SolidColorBrush x:Key="TextMutedBrush" Color="#85858B"/>
 
+        <!-- Thin dark scrollbar -->
+        <Style x:Key="DarkScrollThumbStyle" TargetType="Thumb">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Thumb">
+                        <Border x:Name="ThumbBd"
+                                Background="#33EDEDED"
+                                CornerRadius="3"
+                                Margin="2,0"/>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ThumbBd" Property="Background" Value="#55EDEDED"/>
+                            </Trigger>
+                            <Trigger Property="IsDragging" Value="True">
+                                <Setter TargetName="ThumbBd" Property="Background" Value="{StaticResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="10"/>
+            <Setter Property="MinWidth" Value="10"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent" Margin="0,4">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb Style="{StaticResource DarkScrollThumbStyle}"/>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Secondary button (36px height, 8px radius, hairline) -->
         <Style x:Key="PickerButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="{StaticResource BgCardBrush}"/>
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Background" Value="{StaticResource BgRaisedBrush}"/>
             <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BorderBrushStrong}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource HairlineBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="12,7"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Medium"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -50,14 +99,17 @@
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="7"
+                                CornerRadius="8"
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgCardHoverBrush}"/>
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgRaisedHoverBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#33EDEDED"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgCardBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -65,8 +117,9 @@
             </Setter>
         </Style>
 
+        <!-- Quiet ghost close button -->
         <Style x:Key="CloseIconBtnStyle" TargetType="Button">
-            <Setter Property="Width" Value="34"/>
+            <Setter Property="Width" Value="32"/>
             <Setter Property="Height" Value="28"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
@@ -81,7 +134,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#252A3B"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgRaisedBrush}"/>
                                 <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -91,70 +144,106 @@
         </Style>
     </Window.Resources>
 
-    <Border BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" Background="#0F1117">
+    <Border BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1" Background="{StaticResource BgPageBrush}">
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="42"/>
+                <RowDefinition Height="44"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Title bar -->
+            <!-- Title bar (44px) -->
             <Border Grid.Row="0"
-                    Background="#12141C"
-                    BorderBrush="{StaticResource BorderBrushSubtle}"
+                    Background="{StaticResource BgDeepBrush}"
+                    BorderBrush="{StaticResource HairlineSubtleBrush}"
                     BorderThickness="0,0,0,1"
                     Padding="16,0,8,0">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse Width="9" Height="9" Fill="{StaticResource AccentBrush}" Margin="0,0,9,0"/>
+                        <!-- Signature vertical amber index mark -->
+                        <Border Width="2.5"
+                                Height="14"
+                                CornerRadius="1.25"
+                                Background="{StaticResource AccentBrush}"
+                                Margin="0,0,10,0"/>
                         <TextBlock x:Name="HeaderTitleText"
-                                   Text="Выбрать приложение"
-                                   FontSize="13.5"
-                                   FontWeight="Bold"
+                                   Text="Выбор приложения"
+                                   FontSize="14"
+                                   FontWeight="Medium"
                                    Foreground="{StaticResource TextPrimaryBrush}"/>
                     </StackPanel>
                     <Button DockPanel.Dock="Right"
                             Style="{StaticResource CloseIconBtnStyle}"
                             AutomationProperties.Name="Закрыть"
                             Click="CancelBtn_Click">
-                        <Path Data="M 0,0 L 9,9 M 9,0 L 0,9"
+                        <Path Data="M 0,0 L 8,8 M 8,0 L 0,8"
                               Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                              StrokeThickness="1.6"
+                              StrokeThickness="1.5"
                               StrokeStartLineCap="Round"
                               StrokeEndLineCap="Round"/>
                     </Button>
                 </DockPanel>
             </Border>
 
-            <!-- Search bar + Browse custom exe -->
-            <Grid Grid.Row="1" Margin="16,14,16,10">
+            <!-- Search + Browse custom exe (16px padding, 8px gap) -->
+            <Grid Grid.Row="1" Margin="16,16,16,12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <Border Grid.Column="0"
-                        Background="{StaticResource BgPanelBrush}"
-                        BorderBrush="{StaticResource BorderBrushStrong}"
+                <Border x:Name="SearchBorder"
+                        Grid.Column="0"
+                        Height="36"
+                        Background="{StaticResource BgCardBrush}"
+                        BorderBrush="{StaticResource HairlineBrush}"
                         BorderThickness="1"
                         CornerRadius="8"
-                        Padding="10,0">
+                        Padding="12,0">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Style.Triggers>
+                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
                     <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="20"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- 14px line search icon -->
+                        <Path Grid.Column="0"
+                              Data="M 6,1 A 5,5 0 1 0 6,11 A 5,5 0 1 0 6,1 Z M 9.8,9.8 L 13,13"
+                              Stroke="{StaticResource TextMutedBrush}"
+                              StrokeThickness="1.5"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"
+                              Width="14"
+                              Height="14"
+                              HorizontalAlignment="Left"
+                              VerticalAlignment="Center"/>
+
                         <TextBox x:Name="SearchBox"
+                                 Grid.Column="1"
                                  Background="Transparent"
                                  Foreground="{StaticResource TextPrimaryBrush}"
                                  CaretBrush="{StaticResource AccentBrush}"
+                                 SelectionBrush="{StaticResource AccentBrush}"
                                  BorderThickness="0"
                                  FontSize="13"
-                                 Height="34"
                                  VerticalContentAlignment="Center"
                                  TextChanged="SearchBox_TextChanged"/>
+
                         <TextBlock x:Name="SearchPlaceholder"
-                                   Text="Поиск приложения или игры..."
-                                   Foreground="#6D7489"
-                                   FontSize="12.5"
+                                   Grid.Column="1"
+                                   Text="Поиск"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   FontSize="13"
                                    VerticalAlignment="Center"
                                    Margin="2,0,0,0"
                                    IsHitTestVisible="False"/>
@@ -164,18 +253,18 @@
                 <Button Grid.Column="1"
                         Content="Выбрать .exe…"
                         Style="{StaticResource PickerButtonStyle}"
-                        Margin="10,0,0,0"
+                        Margin="8,0,0,0"
                         Click="BrowseExeBtn_Click"/>
             </Grid>
 
-            <!-- Discovered Apps List -->
+            <!-- Discovered Apps List (outer 12px radius, 4px padding -> inner 8px radius) -->
             <Border Grid.Row="2"
                     Margin="16,0,16,12"
-                    Background="{StaticResource BgPanelBrush}"
-                    BorderBrush="{StaticResource BorderBrushSubtle}"
+                    Background="{StaticResource BgCardBrush}"
+                    BorderBrush="{StaticResource HairlineSubtleBrush}"
                     BorderThickness="1"
-                    CornerRadius="10"
-                    Padding="6">
+                    CornerRadius="12"
+                    Padding="4">
                 <Grid>
                     <ListBox x:Name="AppsListBox"
                              Background="Transparent"
@@ -187,27 +276,43 @@
                             <Style TargetType="ListBoxItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                                 <Setter Property="Padding" Value="0"/>
-                                <Setter Property="Margin" Value="0,0,0,4"/>
+                                <Setter Property="Margin" Value="0,0,0,2"/>
                                 <Setter Property="Cursor" Value="Hand"/>
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListBoxItem">
                                             <Border x:Name="Bd"
-                                                    Background="#1A1E2B"
-                                                    BorderBrush="#252A3A"
-                                                    BorderThickness="1"
+                                                    Background="Transparent"
                                                     CornerRadius="8"
-                                                    Padding="10,8">
-                                                <ContentPresenter/>
+                                                    Padding="8,8,12,8">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="8"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <!-- Signature 2px amber index-tick on hover/selection -->
+                                                    <Border x:Name="IndexTick"
+                                                            Grid.Column="0"
+                                                            Width="2"
+                                                            Height="18"
+                                                            CornerRadius="1"
+                                                            Background="{StaticResource AccentBrush}"
+                                                            HorizontalAlignment="Left"
+                                                            VerticalAlignment="Center"
+                                                            Opacity="0"/>
+
+                                                    <ContentPresenter Grid.Column="1"/>
+                                                </Grid>
                                             </Border>
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="Bd" Property="Background" Value="#24293A"/>
-                                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgRaisedBrush}"/>
+                                                    <Setter TargetName="IndexTick" Property="Opacity" Value="1"/>
                                                 </Trigger>
                                                 <Trigger Property="IsSelected" Value="True">
-                                                    <Setter TargetName="Bd" Property="Background" Value="#2A3044"/>
-                                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgRaisedHoverBrush}"/>
+                                                    <Setter TargetName="IndexTick" Property="Opacity" Value="1"/>
                                                 </Trigger>
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
@@ -220,51 +325,44 @@
                             <DataTemplate>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="36"/>
+                                        <ColumnDefinition Width="32"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
 
-                                    <Border Grid.Column="0"
-                                            Width="30"
-                                            Height="30"
-                                            CornerRadius="6"
-                                            Background="#11131A"
-                                            HorizontalAlignment="Left">
-                                        <Image Source="{Binding Icon}"
-                                               Width="22"
-                                               Height="22"
-                                               RenderOptions.BitmapScalingMode="HighQuality"/>
-                                    </Border>
+                                    <Image Grid.Column="0"
+                                           Source="{Binding Icon}"
+                                           Width="22"
+                                           Height="22"
+                                           HorizontalAlignment="Left"
+                                           VerticalAlignment="Center"
+                                           RenderOptions.BitmapScalingMode="HighQuality"/>
 
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="6,0,10,0">
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,12,0">
                                         <TextBlock Text="{Binding Name}"
                                                    FontSize="13"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="#F4F4F6"
+                                                   FontWeight="Medium"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"
                                                    TextTrimming="CharacterEllipsis"/>
                                         <TextBlock Text="{Binding TargetPath}"
-                                                   FontSize="10.5"
-                                                   Foreground="#7E869C"
+                                                   FontSize="12"
+                                                   Foreground="{StaticResource TextMutedBrush}"
                                                    TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
 
-                                    <Border Grid.Column="2"
-                                            Background="#222636"
-                                            CornerRadius="4"
-                                            Padding="6,2"
-                                            VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding SourceLabel}"
-                                                   FontSize="10.5"
-                                                   Foreground="#9AA1B2"/>
-                                    </Border>
+                                    <TextBlock Grid.Column="2"
+                                               Text="{Binding SourceLabel}"
+                                               FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                                               FontSize="12"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               VerticalAlignment="Center"/>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
 
                     <TextBlock x:Name="StatusOverlayText"
-                               Text="Поиск установленных приложений..."
+                               Text="Поиск приложений…"
                                FontSize="13"
                                Foreground="{StaticResource TextMutedBrush}"
                                HorizontalAlignment="Center"
@@ -272,12 +370,12 @@
                 </Grid>
             </Border>
 
-            <!-- Footer -->
-            <DockPanel Grid.Row="3" Margin="16,0,16,14">
+            <!-- Footer (16px margins) -->
+            <DockPanel Grid.Row="3" Margin="16,0,16,16">
                 <TextBlock x:Name="CountText"
                            DockPanel.Dock="Left"
-                           Text="Кликни по приложению, чтобы добавить в колесо"
-                           FontSize="11.5"
+                           Text="Загрузка…"
+                           FontSize="12"
                            Foreground="{StaticResource TextMutedBrush}"
                            VerticalAlignment="Center"/>
                 <Button DockPanel.Dock="Right"

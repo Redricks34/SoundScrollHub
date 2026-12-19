@@ -12,37 +12,39 @@ namespace SoundScrollHub.UI;
 /// </summary>
 public sealed class ThemeConfig
 {
-    // Colors (ARGB or RGB hex, e.g. "#EB18181B" or "#F59E0B")
-    public string SurfaceColor { get; set; } = "#EB18181B";
-    public string DimSurfaceColor { get; set; } = "#B818181B";
-    public string BorderColor { get; set; } = "#FFF4F4F5";
-    public string DimBorderColor { get; set; } = "#FF71717A";
-    public string TextColor { get; set; } = "#FFF4F4F5";
-    public string MutedTextColor { get; set; } = "#FFA1A1AA";
+    // Colors (ARGB or RGB hex, e.g. "#F219191B" or "#E59500")
+    public string SurfaceColor { get; set; } = "#F219191B";
+    public string CenterSurfaceColor { get; set; } = "#FA101012";
+    public string DimSurfaceColor { get; set; } = "#AD141416";
+    public string BorderColor { get; set; } = "#24EDEDED";
+    public string DimBorderColor { get; set; } = "#10EDEDED";
+    public string TextColor { get; set; } = "#FFEDEDED";
+    public string MutedTextColor { get; set; } = "#FF8E8E95";
 
-    public string ActiveSurfaceColor { get; set; } = "#FFF59E0B";
-    public string ActiveBorderColor { get; set; } = "#FF18181B";
-    public string ActiveTextColor { get; set; } = "#FF18181B";
+    public string ActiveSurfaceColor { get; set; } = "#FFE59500";
+    public string ActiveBorderColor { get; set; } = "#38FFFFFF";
+    public string ActiveTextColor { get; set; } = "#FF101012";
 
-    public string ConfirmColor { get; set; } = "#FF22C55E";
-    public string DangerColor { get; set; } = "#FFEF4444";
-    public string DialTrackColor { get; set; } = "#FF2E2E33";
+    public string ConfirmColor { get; set; } = "#FF4CC38A";
+    public string DangerColor { get; set; } = "#FFE5484D";
+    public string DialTrackColor { get; set; } = "#FF26262A";
 
     // Typography
     public string FontFamily { get; set; } = "Segoe UI Variable Display, Bahnschrift, Segoe UI";
-    public double CenterTitleFontSize { get; set; } = 10.5;
-    public double CenterSubtitleFontSize { get; set; } = 10.0;
-    public double DialValueFontSize { get; set; } = 25.0;
+    public double CenterTitleFontSize { get; set; } = 11.5;
+    public double CenterSubtitleFontSize { get; set; } = 10.5;
+    public double DialValueFontSize { get; set; } = 26.0;
 
     // Geometry (8-petal standard)
     public double CenterCircleRadius { get; set; } = 40.0;
     public double PetalInnerRadius { get; set; } = 45.0;
     public double PetalOuterRadius { get; set; } = 122.0;
-    public double PetalGapDegrees { get; set; } = 3.6;
-    public double SelectedPopOutDistance { get; set; } = 8.0;
+    public double PetalGapDegrees { get; set; } = 3.2;
+    public double PetalCornerRadius { get; set; } = 4.5;
+    public double SelectedPopOutDistance { get; set; } = 6.0;
     public double PetalTuckDistance { get; set; } = 38.0;
-    public double BorderThickness { get; set; } = 1.5;
-    public double ActiveBorderThickness { get; set; } = 2.0;
+    public double BorderThickness { get; set; } = 1.0;
+    public double ActiveBorderThickness { get; set; } = 1.0;
 
     // Motion timings (ms)
     public double SlideDurationMs { get; set; } = 135.0;
@@ -79,6 +81,7 @@ public sealed class ThemeManager
     public ThemeConfig Config { get; private set; } = new();
 
     public SolidColorBrush SurfaceBrush { get; private set; } = null!;
+    public SolidColorBrush CenterSurfaceBrush { get; private set; } = null!;
     public SolidColorBrush DimSurfaceBrush { get; private set; } = null!;
     public SolidColorBrush BorderBrush { get; private set; } = null!;
     public SolidColorBrush DimBorderBrush { get; private set; } = null!;
@@ -187,18 +190,19 @@ public sealed class ThemeManager
         Config = LoadConfigFromActivePack();
         ClampConfig(Config);
 
-        SurfaceBrush = ParseBrush(Config.SurfaceColor, "#EB18181B");
-        DimSurfaceBrush = ParseBrush(Config.DimSurfaceColor, "#B818181B");
-        BorderBrush = ParseBrush(Config.BorderColor, "#FFF4F4F5");
-        DimBorderBrush = ParseBrush(Config.DimBorderColor, "#FF71717A");
-        TextBrush = ParseBrush(Config.TextColor, "#FFF4F4F5");
-        MutedTextBrush = ParseBrush(Config.MutedTextColor, "#FFA1A1AA");
-        ActiveSurfaceBrush = ParseBrush(Config.ActiveSurfaceColor, "#FFF59E0B");
-        ActiveBorderBrush = ParseBrush(Config.ActiveBorderColor, "#FF18181B");
-        ActiveTextBrush = ParseBrush(Config.ActiveTextColor, "#FF18181B");
-        ConfirmBrush = ParseBrush(Config.ConfirmColor, "#FF22C55E");
-        DangerBrush = ParseBrush(Config.DangerColor, "#FFEF4444");
-        DialTrackBrush = ParseBrush(Config.DialTrackColor, "#FF2E2E33");
+        SurfaceBrush = ParseBrush(Config.SurfaceColor, "#F219191B");
+        CenterSurfaceBrush = ParseBrush(Config.CenterSurfaceColor, "#FA101012");
+        DimSurfaceBrush = ParseBrush(Config.DimSurfaceColor, "#AD141416");
+        BorderBrush = ParseBrush(Config.BorderColor, "#24EDEDED");
+        DimBorderBrush = ParseBrush(Config.DimBorderColor, "#10EDEDED");
+        TextBrush = ParseBrush(Config.TextColor, "#FFEDEDED");
+        MutedTextBrush = ParseBrush(Config.MutedTextColor, "#FF8E8E95");
+        ActiveSurfaceBrush = ParseBrush(Config.ActiveSurfaceColor, "#FFE59500");
+        ActiveBorderBrush = ParseBrush(Config.ActiveBorderColor, "#38FFFFFF");
+        ActiveTextBrush = ParseBrush(Config.ActiveTextColor, "#FF101012");
+        ConfirmBrush = ParseBrush(Config.ConfirmColor, "#FF4CC38A");
+        DangerBrush = ParseBrush(Config.DangerColor, "#FFE5484D");
+        DialTrackBrush = ParseBrush(Config.DialTrackColor, "#FF26262A");
 
         UiFont = new System.Windows.Media.FontFamily(
             string.IsNullOrWhiteSpace(Config.FontFamily)
@@ -410,6 +414,7 @@ public sealed class ThemeManager
         cfg.PetalInnerRadius = Math.Clamp(cfg.PetalInnerRadius, cfg.CenterCircleRadius + 2.0, 72.0);
         cfg.PetalOuterRadius = Math.Clamp(cfg.PetalOuterRadius, cfg.PetalInnerRadius + 30.0, 128.0);
         cfg.PetalGapDegrees = Math.Clamp(cfg.PetalGapDegrees, 0.0, 14.0);
+        cfg.PetalCornerRadius = Math.Clamp(cfg.PetalCornerRadius, 0.0, 12.0);
         cfg.SelectedPopOutDistance = Math.Clamp(cfg.SelectedPopOutDistance, 0.0, 16.0);
         cfg.PetalTuckDistance = Math.Clamp(cfg.PetalTuckDistance, 10.0, 60.0);
         cfg.BorderThickness = Math.Clamp(cfg.BorderThickness, 0.5, 4.0);

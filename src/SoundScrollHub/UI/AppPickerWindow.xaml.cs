@@ -15,7 +15,7 @@ public partial class AppPickerWindow : Window
     public string? SelectedTargetPath { get; private set; }
     public string? SelectedIconPath { get; private set; }
 
-    public AppPickerWindow(string title = "Выбрать приложение")
+    public AppPickerWindow(string title = "Выбор приложения")
     {
         InitializeComponent();
         HeaderTitleText.Text = title;
@@ -38,7 +38,7 @@ public partial class AppPickerWindow : Window
 
     private async Task LoadAppsAsync()
     {
-        StatusOverlayText.Text = "Поиск установленных приложений...";
+        StatusOverlayText.Text = "Поиск приложений…";
         StatusOverlayText.Visibility = Visibility.Visible;
 
         var discovered = await Task.Run(AppLauncherService.ScanInstalledApps);
@@ -63,7 +63,7 @@ public partial class AppPickerWindow : Window
         if (filtered.Count == 0)
         {
             StatusOverlayText.Text = string.IsNullOrEmpty(query)
-                ? "Приложения не найдены — выбери .exe вручную"
+                ? "Приложения не найдены"
                 : "Ничего не найдено";
             StatusOverlayText.Visibility = Visibility.Visible;
         }
@@ -72,7 +72,7 @@ public partial class AppPickerWindow : Window
             StatusOverlayText.Visibility = Visibility.Collapsed;
         }
 
-        CountText.Text = $"Найдено: {filtered.Count} • кликни, чтобы выбрать";
+        CountText.Text = $"Найдено: {filtered.Count}";
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)

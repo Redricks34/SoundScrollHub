@@ -94,8 +94,8 @@ public partial class RadialMenuWindow : Window
     private const double Center = CanvasSize / 2.0;
 
     private const double DialOuterRadius = 96.0;
-    private const double DialRingRadius = 80.0;
-    private const double DialRingThickness = 14.0;
+    private const double DialRingRadius = 76.0;
+    private const double DialRingThickness = 10.0;
 
     private static readonly IEasingFunction PetalSlideEase = new CubicEase { EasingMode = EasingMode.EaseOut };
     private static readonly IEasingFunction PetalTuckEase = new CubicEase { EasingMode = EasingMode.EaseIn };
@@ -1800,7 +1800,8 @@ public partial class RadialMenuWindow : Window
             cfg.PetalInnerRadius,
             cfg.PetalOuterRadius,
             startAngle,
-            endAngle);
+            endAngle,
+            cfg.PetalCornerRadius);
         _editorDropHighlightPath.Visibility = Visibility.Visible;
     }
 
@@ -2718,7 +2719,8 @@ public partial class RadialMenuWindow : Window
                 cfg.PetalInnerRadius,
                 cfg.PetalOuterRadius,
                 startAngle,
-                endAngle),
+                endAngle,
+                cfg.PetalCornerRadius),
             Fill = _theme.SurfaceBrush,
             Stroke = _theme.BorderBrush,
             StrokeThickness = cfg.BorderThickness,
@@ -3803,14 +3805,45 @@ public partial class RadialMenuWindow : Window
         {
             Width = DialOuterRadius * 2.0,
             Height = DialOuterRadius * 2.0,
-            Fill = _theme.SurfaceBrush,
+            Fill = _theme.CenterSurfaceBrush,
             Stroke = _theme.BorderBrush,
-            StrokeThickness = 2.0,
+            StrokeThickness = _theme.Config.BorderThickness,
             IsHitTestVisible = false
         };
         Canvas.SetLeft(outerDisc, Center - DialOuterRadius);
         Canvas.SetTop(outerDisc, Center - DialOuterRadius);
         MenuCanvas.Children.Add(outerDisc);
+
+        // Subtle hardware encoder tick marks around the perimeter
+        const int tickCount = 24;
+        var minorTickBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x28, 0xED, 0xED, 0xED));
+        minorTickBrush.Freeze();
+        var majorTickBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x66, 0xED, 0xED, 0xED));
+        majorTickBrush.Freeze();
+
+        for (var t = 0; t < tickCount; t++)
+        {
+            var angleDeg = -90.0 + (t * (360.0 / tickCount));
+            var isMajor = t % 6 == 0;
+            var rInner = isMajor ? DialOuterRadius - 9.0 : DialOuterRadius - 6.5;
+            var rOuter = DialOuterRadius - 3.5;
+
+            var p1 = RadialGeometry.PolarToCartesian(Center, rInner, angleDeg);
+            var p2 = RadialGeometry.PolarToCartesian(Center, rOuter, angleDeg);
+
+            MenuCanvas.Children.Add(new Line
+            {
+                X1 = p1.X,
+                Y1 = p1.Y,
+                X2 = p2.X,
+                Y2 = p2.Y,
+                Stroke = isMajor ? majorTickBrush : minorTickBrush,
+                StrokeThickness = isMajor ? 1.5 : 1.0,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                IsHitTestVisible = false
+            });
+        }
 
         var ringEllipseSize = (DialRingRadius * 2.0) + DialRingThickness;
         var ringEllipseOffset = Center - (ringEllipseSize / 2.0);
@@ -3851,8 +3884,8 @@ public partial class RadialMenuWindow : Window
                 Data = RadialGeometry.CreateArc(Center, DialRingRadius, -90.0, -90.0 + sweepDegrees),
                 Stroke = _theme.ActiveSurfaceBrush,
                 StrokeThickness = DialRingThickness,
-                StrokeStartLineCap = PenLineCap.Flat,
-                StrokeEndLineCap = PenLineCap.Flat,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
                 IsHitTestVisible = false
             };
             MenuCanvas.Children.Add(arcPath);
@@ -3888,7 +3921,7 @@ public partial class RadialMenuWindow : Window
             Foreground = _theme.TextBrush,
             FontFamily = _theme.UiFont,
             FontSize = _theme.Config.DialValueFontSize,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.SemiBold,
             TextAlignment = TextAlignment.Center,
             LineHeight = _theme.Config.DialValueFontSize + 2
         };
@@ -3900,12 +3933,12 @@ public partial class RadialMenuWindow : Window
             Text = label,
             Foreground = _theme.MutedTextBrush,
             FontFamily = _theme.UiFont,
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
+            FontSize = 11.5,
+            FontWeight = FontWeights.Normal,
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
             MaxWidth = innerBoxSize - 8,
-            Margin = new Thickness(0, 3, 0, 0)
+            Margin = new Thickness(0, 4, 0, 0)
         });
 
         grid.Children.Add(stack);
@@ -3949,9 +3982,9 @@ public partial class RadialMenuWindow : Window
             {
                 Width = diameter,
                 Height = diameter,
-                Fill = _theme.SurfaceBrush,
+                Fill = _theme.CenterSurfaceBrush,
                 Stroke = _theme.BorderBrush,
-                StrokeThickness = _theme.Config.ActiveBorderThickness,
+                StrokeThickness = _theme.Config.BorderThickness,
                 IsHitTestVisible = false
             };
             Canvas.SetLeft(centerCircle, Center - centerR);
@@ -3982,10 +4015,10 @@ public partial class RadialMenuWindow : Window
             Foreground = _theme.TextBrush,
             FontFamily = _theme.UiFont,
             FontSize = _theme.Config.CenterTitleFontSize,
-            FontWeight = FontWeights.SemiBold,
+            FontWeight = FontWeights.Medium,
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
-            LineHeight = _theme.Config.CenterTitleFontSize + 2.0,
+            LineHeight = _theme.Config.CenterTitleFontSize + 2.5,
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             MaxWidth = textMaxWidth
         };
@@ -3995,7 +4028,7 @@ public partial class RadialMenuWindow : Window
             Foreground = _theme.ActiveSurfaceBrush,
             FontFamily = _theme.UiFont,
             FontSize = _theme.Config.CenterSubtitleFontSize,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.Medium,
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 2, 0, 0),
