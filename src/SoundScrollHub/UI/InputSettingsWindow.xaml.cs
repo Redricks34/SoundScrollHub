@@ -90,7 +90,7 @@ public partial class InputSettingsWindow : Window
 
         HintText.Text = _recordingSlot switch
         {
-            RecordingSlot.OpenHotkey => "Нажмите комбинацию (например Alt + ~ или Ctrl + Alt + Space). Esc — отмена.",
+            RecordingSlot.OpenHotkey => "Нажмите любую клавишу или комбинацию (например Alt + ~ или F9). Esc — отмена.",
             RecordingSlot.None => "Кликните на клавишу, чтобы переназначить. Esc — выход из колеса.",
             _ => "Нажмите нужную клавишу. Esc — отмена."
         };
@@ -185,15 +185,7 @@ public partial class InputSettingsWindow : Window
 
         if (_recordingSlot == RecordingSlot.OpenHotkey)
         {
-            var mods = VkKeyFormatter.FromWpfModifiers(Keyboard.Modifiers);
-            var isFunctionKey = vk is >= 0x70 and <= 0x87;
-            if (mods == KeyModifiers.None && !isFunctionKey)
-            {
-                HintText.Text = "Для открытия нужна комбинация с Alt / Ctrl / Shift или клавиша F1–F24.";
-                return;
-            }
-
-            _bindings.OpenModifiers = mods;
+            _bindings.OpenModifiers = VkKeyFormatter.FromWpfModifiers(Keyboard.Modifiers);
             _bindings.OpenKeyVk = vk;
         }
         else if (_recordingSlot == RecordingSlot.RotateLeft)
