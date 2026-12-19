@@ -26,6 +26,13 @@ public sealed class LauncherAppEntry
     public bool RunAsAdmin { get; set; }
 }
 
+public sealed class QuickFolderEntry
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = string.Empty;
+    public string FolderPath { get; set; } = string.Empty;
+}
+
 public sealed class AppSettings
 {
     public static string[] CreateDefaultMainMenuSlots() =>
@@ -49,7 +56,9 @@ public sealed class AppSettings
     public List<string> SettingsSlots { get; set; } = CreateDefaultSettingsSlots();
     public List<LauncherAppEntry> LauncherApps { get; set; } = new();
     public List<string> LauncherAppSlots { get; set; } = new();
-    public string QuickFolderPath { get; set; } = string.Empty;
+    public List<QuickFolderEntry> QuickFolders { get; set; } = new();
+    public List<string> QuickFolderSlots { get; set; } = new();
+    public string? QuickFolderPath { get; set; }
 }
 
 /// <summary>
@@ -158,7 +167,21 @@ public sealed class SettingsService
             }
         }
 
-        settings.QuickFolderPath = (settings.QuickFolderPath ?? string.Empty).Trim();
+        // Migrate legacy single QuickFolderPath into QuickFolders list if present
+        settings.QuickFolders ??= new List<QuickFolderEntry>();
+        if (!string.IsNullOrWhiteSpace(settings.QuickFolderPath))
+        {
+            var legacyPath = settings.QuickFolderPath.Trim();
+            if (!settings.QuickFolders.Any(f => string.Equals(f.FolderPath, legacyPath, StringComparison.OrdinalIgnoreCase)))
+            {
+                settings.QuickFolders.Add(new QuickFolderEntry
+                {
+                    Name = ExtractFolderName(legacyPath),
+                    FolderPath = legacyPath
+                });
+            }
+            settings.QuickFolderPath = null;
+        }
 
         // Normalize SettingsSlots (ensure all built-in settings exist and length is a multiple of 6)
         var requiredSettings = new[]
@@ -258,5 +281,75 @@ public sealed class SettingsService
                 settings.LauncherAppSlots.Add(string.Empty);
             }
         }
+
+        // Normalize QuickFolders and QuickFolderSlots
+        settings.QuickFolders.RemoveAll(f => f == null || string.IsNullOrWhiteSpace(f.FolderPath));
+        foreach (var folder in settings.QuickFolders)
+        {
+            folder.FolderPath = folder.FolderPath.Trim();
+            if (string.IsNullOrWhiteSpace(folder.Id))
+            {
+                folder.Id = Guid.NewGuid().ToString("N");
+            }
+            if (string.IsNullOrWhiteSpace(folder.Name))
+            {
+                folder.Name = ExtractFolderName(folder.FolderPath);
+            }
+        }
+
+        settings.QuickFolderSlots ??= new List<string>();
+        var validFolderIds = new HashSet<string>(settings.QuickFolders.Select(f => f.Id), StringComparer.OrdinalIgnoreCase);
+
+        for (var i = 0; i < settings.QuickFolderSlots.Count; i++)
+        {
+            var id = settings.QuickFolderSlots[i];
+            if (string.IsNullOrWhiteSpace(id) || !validFolderIds.Contains(id))
+            {
+                settings.QuickFolderSlots[i] = string.Empty;
+            }
+        }
+
+        foreach (var folder in settings.QuickFolders)
+        {
+            if (!settings.QuickFolderSlots.Any(s => string.Equals(s, folder.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                var emptyIdx = settings.QuickFolderSlots.FindIndex(string.IsNullOrEmpty);
+                if (emptyIdx >= 0)
+                {
+                    settings.QuickFolderSlots[emptyIdx] = folder.Id;
+                }
+                else
+                {
+                    settings.QuickFolderSlots.Add(folder.Id);
+                }
+            }
+        }
+
+        if (settings.QuickFolders.Count == 0)
+        {
+            settings.QuickFolderSlots.Clear();
+        }
+        else if (settings.QuickFolders.Count <= 7 && settings.QuickFolderSlots.Count <= 7)
+        {
+            while (settings.QuickFolderSlots.Count < 7)
+            {
+                settings.QuickFolderSlots.Add(string.Empty);
+            }
+        }
+        else
+        {
+            var minFolderSlots = Math.Max(12, ((Math.Max(settings.QuickFolderSlots.Count, settings.QuickFolders.Count) + 5) / 6) * 6);
+            while (settings.QuickFolderSlots.Count < minFolderSlots)
+            {
+                settings.QuickFolderSlots.Add(string.Empty);
+            }
+        }
+    }
+
+    public static string ExtractFolderName(string path)
+    {
+        var trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var name = Path.GetFileName(trimmed);
+        return string.IsNullOrWhiteSpace(name) ? trimmed : name;
     }
 }

@@ -35,14 +35,17 @@ public partial class RadialMenuWindow : Window
         AppsLauncher,
         AppsConfigMenu,
         AppEntrySettings,
-        FolderSettings
+        FoldersLauncher,
+        FoldersConfigMenu,
+        FolderEntrySettings
     }
 
     private enum EditableMenuTarget
     {
         MainMenu,
         SettingsMenu,
-        AppsLauncher
+        AppsLauncher,
+        FoldersLauncher
     }
 
     private enum PageScrollDirection
@@ -89,7 +92,7 @@ public partial class RadialMenuWindow : Window
             ["update"] = new("update", "update", "Обновление"),
             ["layout"] = new("layout", "layout", "Раскладка"),
             ["apps_config"] = new("apps_config", "apps", "Приложения"),
-            ["folder_config"] = new("folder_config", "folder", "Папка")
+            ["folder_config"] = new("folder_config", "folder", "Папки")
         };
 
     private const double CanvasSize = 280.0;
@@ -153,6 +156,11 @@ public partial class RadialMenuWindow : Window
     private int _appsLauncherPage;
     private int _appsConfigPage;
     private string? _editingAppId;
+
+    // Folders launcher & config state
+    private int _foldersLauncherPage;
+    private int _foldersConfigPage;
+    private string? _editingFolderId;
 
     // In-wheel Layout Editor state (mouse unlocked while editing)
     private EditableMenuTarget _editorTarget = EditableMenuTarget.MainMenu;
@@ -650,6 +658,15 @@ public partial class RadialMenuWindow : Window
             var totalConfigItems = 1 + _settingsService.Current.LauncherApps.Count;
             pageFlipped = TryHandleSmartPaging(totalConfigItems, ref _appsConfigPage, prevIndex, nextIndex, delta);
         }
+        else if (_mode == MenuViewMode.FoldersLauncher)
+        {
+            pageFlipped = TryHandleSmartPaging(_settingsService.Current.QuickFolderSlots.Count, ref _foldersLauncherPage, prevIndex, nextIndex, delta);
+        }
+        else if (_mode == MenuViewMode.FoldersConfigMenu)
+        {
+            var totalFolderItems = 1 + _settingsService.Current.QuickFolders.Count;
+            pageFlipped = TryHandleSmartPaging(totalFolderItems, ref _foldersConfigPage, prevIndex, nextIndex, delta);
+        }
 
         _selectedIndex = nextIndex;
 
@@ -690,7 +707,7 @@ public partial class RadialMenuWindow : Window
                         break;
 
                     case "folder":
-                        OpenQuickFolder();
+                        EnterFoldersLauncherMode();
                         break;
 
                     case "settings":
@@ -769,8 +786,16 @@ public partial class RadialMenuWindow : Window
                 HandleAppEntrySettingsConfirm();
                 break;
 
-            case MenuViewMode.FolderSettings:
-                HandleFolderSettingsConfirm();
+            case MenuViewMode.FoldersLauncher:
+                HandleFoldersLauncherConfirm();
+                break;
+
+            case MenuViewMode.FoldersConfigMenu:
+                HandleFoldersConfigConfirm();
+                break;
+
+            case MenuViewMode.FolderEntrySettings:
+                HandleFolderEntrySettingsConfirm();
                 break;
         }
     }
@@ -841,6 +866,22 @@ public partial class RadialMenuWindow : Window
                 {
                     _mode = MenuViewMode.MainMenu;
                     _selectedIndex = FindMainMenuSlotIndex("apps");
+                });
+                break;
+
+            case MenuViewMode.FoldersConfigMenu:
+                EnterSettingsMenu("folder_config");
+                break;
+
+            case MenuViewMode.FolderEntrySettings:
+                EnterFoldersConfigMenu(_editingFolderId);
+                break;
+
+            case MenuViewMode.FoldersLauncher:
+                TransitionToView(() =>
+                {
+                    _mode = MenuViewMode.MainMenu;
+                    _selectedIndex = FindMainMenuSlotIndex("folder");
                 });
                 break;
 
@@ -1298,42 +1339,98 @@ public partial class RadialMenuWindow : Window
                 break;
 
             case "folder_config":
-                TransitionToView(() =>
-                {
-                    _mode = MenuViewMode.FolderSettings;
-                    _selectedIndex = 0;
-                });
+                EnterFoldersConfigMenu();
                 break;
         }
     }
 
-    private string? GetQuickFolderDisplayName()
+    private QuickFolderEntry? FindQuickFolderById(string? id)
     {
-        var path = _settingsService.Current.QuickFolderPath;
-        if (string.IsNullOrWhiteSpace(path))
+        if (string.IsNullOrWhiteSpace(id))
         {
             return null;
         }
 
-        var trimmed = path.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
-        var name = System.IO.Path.GetFileName(trimmed);
-        return string.IsNullOrWhiteSpace(name) ? trimmed : name;
+        return _settingsService.Current.QuickFolders.FirstOrDefault(f =>
+            string.Equals(f.Id, id, StringComparison.OrdinalIgnoreCase));
     }
 
-    private void OpenQuickFolder()
+    private void EnterFoldersLauncherMode()
     {
-        var path = _settingsService.Current.QuickFolderPath;
-        if (!string.IsNullOrWhiteSpace(path) && System.IO.Directory.Exists(path))
+        TransitionToView(() =>
         {
-            CloseMenu();
-            LaunchFolderInExplorer(path);
+            _foldersLauncherPage = 0;
+            _pageDirection = PageScrollDirection.None;
+            _mode = MenuViewMode.FoldersLauncher;
+            var slots = _settingsService.Current.QuickFolderSlots;
+            var firstNonEmpty = slots.FindIndex(s => !string.IsNullOrEmpty(s));
+            if (firstNonEmpty >= 0)
+            {
+                (_foldersLauncherPage, _selectedIndex) = GetItemLocation(slots.Count, firstNonEmpty);
+            }
+            else
+            {
+                _selectedIndex = BackPetalIndex;
+            }
+        });
+    }
+
+    private void HandleFoldersLauncherConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            TransitionToView(() =>
+            {
+                _mode = MenuViewMode.MainMenu;
+                _selectedIndex = FindMainMenuSlotIndex("folder");
+            });
             return;
         }
 
-        PickQuickFolder(openAfterPick: true);
+        var slots = _settingsService.Current.QuickFolderSlots;
+        if (NeedsPaging(slots.Count) && _selectedIndex == PageScrollPetalIndex)
+        {
+            return;
+        }
+
+        var slotIdx = GetItemIndexForPetal(slots.Count, _foldersLauncherPage, _selectedIndex);
+        if (slotIdx >= 0)
+        {
+            var folder = FindQuickFolderById(slots[slotIdx]);
+            if (folder != null)
+            {
+                CloseMenu();
+                LaunchFolderInExplorer(folder.FolderPath);
+            }
+        }
     }
 
-    private void HandleFolderSettingsConfirm()
+    private void EnterFoldersConfigMenu(string? focusFolderId = null)
+    {
+        TransitionToView(() =>
+        {
+            _foldersConfigPage = 0;
+            _pageDirection = PageScrollDirection.None;
+            _mode = MenuViewMode.FoldersConfigMenu;
+            _editingFolderId = null;
+
+            var folders = _settingsService.Current.QuickFolders;
+            var totalItems = 1 + folders.Count;
+            if (!string.IsNullOrWhiteSpace(focusFolderId))
+            {
+                var folderIdx = folders.FindIndex(f => string.Equals(f.Id, focusFolderId, StringComparison.OrdinalIgnoreCase));
+                if (folderIdx >= 0)
+                {
+                    (_foldersConfigPage, _selectedIndex) = GetItemLocation(totalItems, folderIdx + 1);
+                    return;
+                }
+            }
+
+            _selectedIndex = 0;
+        });
+    }
+
+    private void HandleFoldersConfigConfirm()
     {
         if (_selectedIndex == BackPetalIndex)
         {
@@ -1341,48 +1438,95 @@ public partial class RadialMenuWindow : Window
             return;
         }
 
-        if (_selectedIndex == 0)
+        var folders = _settingsService.Current.QuickFolders;
+        var totalItems = 1 + folders.Count;
+        if (NeedsPaging(totalItems) && _selectedIndex == PageScrollPetalIndex)
         {
-            PickQuickFolder(openAfterPick: false);
             return;
         }
 
-        if (_selectedIndex == 1 && !string.IsNullOrWhiteSpace(_settingsService.Current.QuickFolderPath))
+        var itemIdx = GetItemIndexForPetal(totalItems, _foldersConfigPage, _selectedIndex);
+        if (itemIdx == 0)
         {
-            _settingsService.Current.QuickFolderPath = string.Empty;
-            _settingsService.Save();
-            RenderCurrentView(animateSelection: false);
+            var selectedPath = ShowFolderBrowserDialog("Добавить папку в колесо");
+            if (!string.IsNullOrWhiteSpace(selectedPath))
+            {
+                var entry = new QuickFolderEntry
+                {
+                    Name = SettingsService.ExtractFolderName(selectedPath),
+                    FolderPath = selectedPath
+                };
+                _settingsService.Current.QuickFolders.Add(entry);
+                _settingsService.Save();
+            }
+            return;
+        }
+
+        if (itemIdx > 0 && itemIdx - 1 < folders.Count)
+        {
+            var target = folders[itemIdx - 1];
+            TransitionToView(() =>
+            {
+                _editingFolderId = target.Id;
+                _mode = MenuViewMode.FolderEntrySettings;
+                _selectedIndex = 0;
+            });
         }
     }
 
-    private void PickQuickFolder(bool openAfterPick)
+    private void HandleFolderEntrySettingsConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            EnterFoldersConfigMenu(_editingFolderId);
+            return;
+        }
+
+        var folder = FindQuickFolderById(_editingFolderId);
+        if (folder == null)
+        {
+            EnterFoldersConfigMenu();
+            return;
+        }
+
+        if (_selectedIndex == 0)
+        {
+            var selectedPath = ShowFolderBrowserDialog("Заменить папку", folder.FolderPath);
+            if (!string.IsNullOrWhiteSpace(selectedPath))
+            {
+                folder.FolderPath = selectedPath;
+                folder.Name = SettingsService.ExtractFolderName(selectedPath);
+                _settingsService.Save();
+            }
+        }
+        else if (_selectedIndex == 1)
+        {
+            _settingsService.Current.QuickFolders.Remove(folder);
+            _settingsService.Save();
+            EnterFoldersConfigMenu();
+        }
+    }
+
+    private string? ShowFolderBrowserDialog(string title, string? initialPath = null)
     {
         Hide();
 
         using var dialog = new System.Windows.Forms.FolderBrowserDialog
         {
-            Description = "Выберите папку для быстрого открытия",
+            Description = title,
             UseDescriptionForTitle = true,
             ShowNewFolderButton = true
         };
 
-        var currentPath = _settingsService.Current.QuickFolderPath;
-        if (!string.IsNullOrWhiteSpace(currentPath) && System.IO.Directory.Exists(currentPath))
+        if (!string.IsNullOrWhiteSpace(initialPath) && System.IO.Directory.Exists(initialPath))
         {
-            dialog.SelectedPath = currentPath;
+            dialog.SelectedPath = initialPath;
         }
 
-        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK &&
-            !string.IsNullOrWhiteSpace(dialog.SelectedPath))
-        {
-            _settingsService.Current.QuickFolderPath = dialog.SelectedPath;
-            _settingsService.Save();
-
-            if (openAfterPick)
-            {
-                LaunchFolderInExplorer(dialog.SelectedPath);
-            }
-        }
+        return dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK &&
+               !string.IsNullOrWhiteSpace(dialog.SelectedPath)
+            ? dialog.SelectedPath
+            : null;
     }
 
     private static void LaunchFolderInExplorer(string path)
@@ -1652,6 +1796,10 @@ public partial class RadialMenuWindow : Window
         {
             EnterLayoutEditor(EditableMenuTarget.AppsLauncher);
         }
+        else if (_selectedIndex == 3 && _settingsService.Current.QuickFolders.Count > 0)
+        {
+            EnterLayoutEditor(EditableMenuTarget.FoldersLauncher);
+        }
     }
 
     private void EnterLayoutEditor(EditableMenuTarget target)
@@ -1664,6 +1812,7 @@ public partial class RadialMenuWindow : Window
                 EditableMenuTarget.MainMenu => new List<string>(_settingsService.Current.MainMenuSlots),
                 EditableMenuTarget.SettingsMenu => new List<string>(_settingsService.Current.SettingsSlots),
                 EditableMenuTarget.AppsLauncher => new List<string>(_settingsService.Current.LauncherAppSlots),
+                EditableMenuTarget.FoldersLauncher => new List<string>(_settingsService.Current.QuickFolderSlots),
                 _ => new List<string>()
             };
             _editorPage = 0;
@@ -1690,6 +1839,10 @@ public partial class RadialMenuWindow : Window
         {
             _settingsService.Current.LauncherAppSlots = new List<string>(_editorDraftSlots);
         }
+        else if (_editorTarget == EditableMenuTarget.FoldersLauncher)
+        {
+            _settingsService.Current.QuickFolderSlots = new List<string>(_editorDraftSlots);
+        }
 
         _settingsService.Save();
         ExitLayoutEditorToPicker();
@@ -1712,6 +1865,7 @@ public partial class RadialMenuWindow : Window
             EditableMenuTarget.MainMenu => 0,
             EditableMenuTarget.SettingsMenu => 1,
             EditableMenuTarget.AppsLauncher => 2,
+            EditableMenuTarget.FoldersLauncher => 3,
             _ => 0
         };
         TransitionToView(() =>
@@ -1900,6 +2054,10 @@ public partial class RadialMenuWindow : Window
         {
             var app = FindLauncherAppById(itemId);
             ghostVisual = CreateLauncherAppVisual(app, _theme.ActiveTextBrush, 20.0);
+        }
+        else if (_editorTarget == EditableMenuTarget.FoldersLauncher)
+        {
+            ghostVisual = _icons.GetIcon("folder", _theme.ActiveTextBrush, 18.0);
         }
         else
         {
@@ -2376,8 +2534,18 @@ public partial class RadialMenuWindow : Window
                 UpdatePetalSelectionVisuals(animate: animateSelection);
                 break;
 
-            case MenuViewMode.FolderSettings:
-                BuildFolderSettings();
+            case MenuViewMode.FoldersLauncher:
+                BuildFoldersLauncher();
+                UpdatePetalSelectionVisuals(animate: animateSelection);
+                break;
+
+            case MenuViewMode.FoldersConfigMenu:
+                BuildFoldersConfigMenu();
+                UpdatePetalSelectionVisuals(animate: animateSelection);
+                break;
+
+            case MenuViewMode.FolderEntrySettings:
+                BuildFolderEntrySettings();
                 UpdatePetalSelectionVisuals(animate: animateSelection);
                 break;
         }
@@ -2583,7 +2751,7 @@ public partial class RadialMenuWindow : Window
                 {
                     "mixer" => ("Микшер", null),
                     "apps" => ("Приложения", _settingsService.Current.LauncherApps.Count > 0 ? $"{_settingsService.Current.LauncherApps.Count}" : null),
-                    "folder" => ("Папка", GetQuickFolderDisplayName() is { } folderName ? Truncate(folderName, 14) : "выбрать"),
+                    "folder" => ("Папки", _settingsService.Current.QuickFolders.Count > 0 ? $"{_settingsService.Current.QuickFolders.Count}" : null),
                     "exit" => ("Закрыть", null),
                     "settings" => ("Настройки", null),
                     _ => (string.Empty, null)
@@ -2668,7 +2836,7 @@ public partial class RadialMenuWindow : Window
                         },
                         "layout" => "мышкой",
                         "apps_config" => $"{_settingsService.Current.LauncherApps.Count}",
-                        "folder_config" => GetQuickFolderDisplayName() is { } fName ? Truncate(fName, 12) : "не задана",
+                        "folder_config" => $"{_settingsService.Current.QuickFolders.Count}",
                         _ => null
                     };
                     return (entry.Title, sub);
@@ -2755,11 +2923,13 @@ public partial class RadialMenuWindow : Window
             case MenuViewMode.LayoutMenuPicker:
             {
                 var appsCount = _settingsService.Current.LauncherApps.Count;
+                var foldersCount = _settingsService.Current.QuickFolders.Count;
                 return _selectedIndex switch
                 {
                     0 => ("Главная", "8 слотов"),
                     1 => ("Настройки", "по стр."),
                     2 when appsCount > 0 => ("Приложения", $"{appsCount} шт."),
+                    3 when foldersCount > 0 => ("Папки", $"{foldersCount} шт."),
                     BackPetalIndex => ("Назад", null),
                     _ => ("Раскладка", null)
                 };
@@ -2777,6 +2947,7 @@ public partial class RadialMenuWindow : Window
                 {
                     EditableMenuTarget.MainMenu => "Главная",
                     EditableMenuTarget.AppsLauncher => totalPages > 1 ? $"Стр. {_editorPage + 1}/{totalPages}" : "Приложения",
+                    EditableMenuTarget.FoldersLauncher => totalPages > 1 ? $"Стр. {_editorPage + 1}/{totalPages}" : "Папки",
                     _ => $"Стр. {_editorPage + 1}/{totalPages}"
                 };
                 return (title, "клик = ОК");
@@ -2852,16 +3023,71 @@ public partial class RadialMenuWindow : Window
                 };
             }
 
-            case MenuViewMode.FolderSettings:
+            case MenuViewMode.FoldersLauncher:
             {
-                var folderName = GetQuickFolderDisplayName();
-                var hasFolder = !string.IsNullOrWhiteSpace(folderName);
+                var slots = _settingsService.Current.QuickFolderSlots;
+                var totalPages = GetPageCount(slots.Count);
+                if (_selectedIndex == BackPetalIndex)
+                {
+                    return ("Назад", null);
+                }
+
+                if (NeedsPaging(slots.Count) && _selectedIndex == PageScrollPetalIndex)
+                {
+                    return (FormatPageCenterLabel(), $"{_foldersLauncherPage + 1}/{totalPages}");
+                }
+
+                var slotIdx = GetItemIndexForPetal(slots.Count, _foldersLauncherPage, _selectedIndex);
+                if (slotIdx >= 0)
+                {
+                    var folder = FindQuickFolderById(slots[slotIdx]);
+                    if (folder != null)
+                    {
+                        return (Truncate(folder.Name, 16), "открыть");
+                    }
+                }
+
+                return ("Папки", _settingsService.Current.QuickFolders.Count == 0 ? "пусто" : null);
+            }
+
+            case MenuViewMode.FoldersConfigMenu:
+            {
+                var folders = _settingsService.Current.QuickFolders;
+                var totalItems = 1 + folders.Count;
+                var totalPages = GetPageCount(totalItems);
+                if (_selectedIndex == BackPetalIndex)
+                {
+                    return ("Назад", null);
+                }
+
+                if (NeedsPaging(totalItems) && _selectedIndex == PageScrollPetalIndex)
+                {
+                    return (FormatPageCenterLabel(), $"{_foldersConfigPage + 1}/{totalPages}");
+                }
+
+                var itemIdx = GetItemIndexForPetal(totalItems, _foldersConfigPage, _selectedIndex);
+                if (itemIdx == 0)
+                {
+                    return ("Добавить", "папку");
+                }
+
+                if (itemIdx > 0 && itemIdx - 1 < folders.Count)
+                {
+                    return (Truncate(folders[itemIdx - 1].Name, 16), "настр.");
+                }
+
+                return ("Папки", $"{folders.Count}");
+            }
+
+            case MenuViewMode.FolderEntrySettings:
+            {
+                var folder = FindQuickFolderById(_editingFolderId);
                 return _selectedIndex switch
                 {
-                    0 => ("Выбрать", hasFolder ? Truncate(folderName!, 12) : "папку"),
-                    1 => hasFolder ? ("Сбросить", "очистить") : ("Пусто", null),
+                    0 => ("Заменить", "выбрать"),
+                    1 => ("Удалить", "из колеса"),
                     BackPetalIndex => ("Назад", null),
-                    _ => ("Папка", hasFolder ? Truncate(folderName!, 12) : "не задана")
+                    _ => (Truncate(folder?.Name ?? "Папка", 14), null)
                 };
             }
 
@@ -3481,6 +3707,7 @@ public partial class RadialMenuWindow : Window
     private void BuildLayoutMenuPicker()
     {
         var hasApps = _settingsService.Current.LauncherApps.Count > 0;
+        var hasFolders = _settingsService.Current.QuickFolders.Count > 0;
 
         for (var i = 0; i < PetalCount; i++)
         {
@@ -3490,6 +3717,7 @@ public partial class RadialMenuWindow : Window
                 0 => "home",
                 1 => "settings",
                 2 when hasApps => "apps",
+                3 when hasFolders => "folder",
                 BackPetalIndex => "back",
                 _ => null
             };
@@ -3555,6 +3783,11 @@ public partial class RadialMenuWindow : Window
                         var host = new ContentControl { IsHitTestVisible = false };
                         PlaceCenteredIn(container, host, center, 26.0, 26.0);
                         registerStyle((_, fg) => host.Content = CreateLauncherAppVisual(app, fg, 24.0));
+                    }
+                    else if (_editorTarget == EditableMenuTarget.FoldersLauncher)
+                    {
+                        var folder = FindQuickFolderById(itemId);
+                        AttachFolderPetalVisual(container, center, folder?.Name ?? "Папка", registerStyle);
                     }
                     else
                     {
@@ -3720,17 +3953,105 @@ public partial class RadialMenuWindow : Window
         BuildCenterCircle();
     }
 
-    private void BuildFolderSettings()
+    private void BuildFoldersLauncher()
     {
-        var hasFolder = !string.IsNullOrWhiteSpace(_settingsService.Current.QuickFolderPath);
+        var slots = _settingsService.Current.QuickFolderSlots;
+        var hasPaging = NeedsPaging(slots.Count);
+        var totalPages = GetPageCount(slots.Count);
 
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isPagePetal = hasPaging && index == PageScrollPetalIndex;
+            var isBackPetal = index == BackPetalIndex;
+            var slotIdx = (!isPagePetal && !isBackPetal)
+                ? GetItemIndexForPetal(slots.Count, _foldersLauncherPage, index)
+                : -1;
+            var folder = slotIdx >= 0 ? FindQuickFolderById(slots[slotIdx]) : null;
+            var isEmpty = !isPagePetal && !isBackPetal && folder == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (isPagePetal)
+                {
+                    AttachPageScrollPetal(container, center, _foldersLauncherPage, totalPages, registerStyle);
+                }
+                else if (isBackPetal)
+                {
+                    AttachIconSlot(container, center, "back", 22.0, registerStyle);
+                }
+                else if (folder != null)
+                {
+                    AttachFolderPetalVisual(container, center, folder.Name, registerStyle);
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildFoldersConfigMenu()
+    {
+        var folders = _settingsService.Current.QuickFolders;
+        var totalItems = 1 + folders.Count;
+        var hasPaging = NeedsPaging(totalItems);
+        var totalPages = GetPageCount(totalItems);
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isPagePetal = hasPaging && index == PageScrollPetalIndex;
+            var isBackPetal = index == BackPetalIndex;
+            var itemIdx = (!isPagePetal && !isBackPetal)
+                ? GetItemIndexForPetal(totalItems, _foldersConfigPage, index)
+                : -1;
+            var isAdd = itemIdx == 0;
+            var folder = (itemIdx > 0 && itemIdx - 1 < folders.Count) ? folders[itemIdx - 1] : null;
+            var isEmpty = !isPagePetal && !isBackPetal && !isAdd && folder == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (isPagePetal)
+                {
+                    AttachPageScrollPetal(container, center, _foldersConfigPage, totalPages, registerStyle);
+                }
+                else if (isBackPetal)
+                {
+                    AttachIconSlot(container, center, "back", 22.0, registerStyle);
+                }
+                else if (isAdd)
+                {
+                    AttachIconSlot(container, center, "add", 22.0, registerStyle);
+                }
+                else if (folder != null)
+                {
+                    AttachFolderPetalVisual(container, center, folder.Name, registerStyle);
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildFolderEntrySettings()
+    {
         for (var i = 0; i < PetalCount; i++)
         {
             var index = i;
             var iconName = index switch
             {
-                0 => "folder",
-                1 when hasFolder => "trash",
+                0 => "replace",
+                1 => "trash",
                 BackPetalIndex => "back",
                 _ => null
             };
@@ -3751,6 +4072,41 @@ public partial class RadialMenuWindow : Window
         }
 
         BuildCenterCircle();
+    }
+
+    private void AttachFolderPetalVisual(
+        Canvas container,
+        System.Windows.Point center,
+        string folderName,
+        Action<Action<bool, SolidColorBrush>> registerStyle)
+    {
+        var iconHost = new ContentControl
+        {
+            HorizontalContentAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalContentAlignment = System.Windows.VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+        var nameBlock = new TextBlock
+        {
+            Text = Truncate(folderName, 8),
+            FontFamily = _theme.UiFont,
+            FontSize = 9,
+            FontWeight = FontWeights.Medium,
+            TextAlignment = TextAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 46,
+            Margin = new Thickness(0, 1, 0, 0),
+            IsHitTestVisible = false
+        };
+
+        var stack = CreateCenteredStack(iconHost, nameBlock);
+        PlaceCenteredIn(container, stack, center, 48, 32);
+
+        registerStyle((_, fg) =>
+        {
+            iconHost.Content = _icons.GetIcon("folder", fg, 18.0);
+            nameBlock.Foreground = fg;
+        });
     }
 
     private FrameworkElement CreateLauncherAppVisual(LauncherAppEntry? app, SolidColorBrush fg, double size)
