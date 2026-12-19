@@ -1,0 +1,800 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using SoundScrollHub.Audio;
+using SoundScrollHub.Launch;
+using SoundScrollHub.Native;
+using SoundScrollHub.Settings;
+using SoundScrollHub.Updates;
+
+namespace SoundScrollHub.UI;
+
+public partial class RadialMenuWindow
+{
+    private QuickFolderEntry? FindQuickFolderById(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        return _settingsService.Current.QuickFolders.FirstOrDefault(f =>
+            string.Equals(f.Id, id, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void EnterFoldersLauncherMode()
+    {
+        TransitionToView(() =>
+        {
+            _foldersLauncherPage = 0;
+            _pageDirection = PageScrollDirection.None;
+            _mode = MenuViewMode.FoldersLauncher;
+            var slots = _settingsService.Current.QuickFolderSlots;
+            var firstNonEmpty = slots.FindIndex(s => !string.IsNullOrEmpty(s));
+            if (firstNonEmpty >= 0)
+            {
+                (_foldersLauncherPage, _selectedIndex) = GetItemLocation(slots.Count, firstNonEmpty);
+            }
+            else
+            {
+                _selectedIndex = BackPetalIndex;
+            }
+        });
+    }
+
+    private void HandleFoldersLauncherConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            TransitionToView(() =>
+            {
+                _mode = MenuViewMode.MainMenu;
+                _selectedIndex = FindMainMenuSlotIndex("folder");
+            });
+            return;
+        }
+
+        var slots = _settingsService.Current.QuickFolderSlots;
+        if (NeedsPaging(slots.Count) && _selectedIndex == PageScrollPetalIndex)
+        {
+            return;
+        }
+
+        var slotIdx = GetItemIndexForPetal(slots.Count, _foldersLauncherPage, _selectedIndex);
+        if (slotIdx >= 0)
+        {
+            var folder = FindQuickFolderById(slots[slotIdx]);
+            if (folder != null)
+            {
+                CloseMenu();
+                LaunchFolderInExplorer(folder.FolderPath);
+            }
+        }
+    }
+
+    private void EnterFoldersConfigMenu(string? focusFolderId = null)
+    {
+        TransitionToView(() =>
+        {
+            _foldersConfigPage = 0;
+            _pageDirection = PageScrollDirection.None;
+            _mode = MenuViewMode.FoldersConfigMenu;
+            _editingFolderId = null;
+
+            var folders = _settingsService.Current.QuickFolders;
+            var totalItems = 1 + folders.Count;
+            if (!string.IsNullOrWhiteSpace(focusFolderId))
+            {
+                var folderIdx = folders.FindIndex(f => string.Equals(f.Id, focusFolderId, StringComparison.OrdinalIgnoreCase));
+                if (folderIdx >= 0)
+                {
+                    (_foldersConfigPage, _selectedIndex) = GetItemLocation(totalItems, folderIdx + 1);
+                    return;
+                }
+            }
+
+            _selectedIndex = 0;
+        });
+    }
+
+    private void HandleFoldersConfigConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            EnterSettingsMenu("folder_config");
+            return;
+        }
+
+        var folders = _settingsService.Current.QuickFolders;
+        var totalItems = 1 + folders.Count;
+        if (NeedsPaging(totalItems) && _selectedIndex == PageScrollPetalIndex)
+        {
+            return;
+        }
+
+        var itemIdx = GetItemIndexForPetal(totalItems, _foldersConfigPage, _selectedIndex);
+        if (itemIdx == 0)
+        {
+            var selectedPath = ShowFolderBrowserDialog("Добавить папку в колесо");
+            string? addedId = null;
+            if (!string.IsNullOrWhiteSpace(selectedPath))
+            {
+                var entry = new QuickFolderEntry
+                {
+                    Name = SettingsService.ExtractFolderName(selectedPath),
+                    FolderPath = selectedPath
+                };
+                _settingsService.Current.QuickFolders.Add(entry);
+                _settingsService.Save();
+                addedId = entry.Id;
+            }
+            ReopenWheelIntoFoldersConfig(addedId);
+            return;
+        }
+
+        if (itemIdx > 0 && itemIdx - 1 < folders.Count)
+        {
+            var target = folders[itemIdx - 1];
+            TransitionToView(() =>
+            {
+                _editingFolderId = target.Id;
+                _mode = MenuViewMode.FolderEntrySettings;
+                _selectedIndex = 0;
+            });
+        }
+    }
+
+    private void HandleFolderEntrySettingsConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            EnterFoldersConfigMenu(_editingFolderId);
+            return;
+        }
+
+        var folder = FindQuickFolderById(_editingFolderId);
+        if (folder == null)
+        {
+            EnterFoldersConfigMenu();
+            return;
+        }
+
+        if (_selectedIndex == 0)
+        {
+            var selectedPath = ShowFolderBrowserDialog("Заменить папку", folder.FolderPath);
+            if (!string.IsNullOrWhiteSpace(selectedPath))
+            {
+                folder.FolderPath = selectedPath;
+                folder.Name = SettingsService.ExtractFolderName(selectedPath);
+                _settingsService.Save();
+            }
+
+            _isClosing = false;
+            _isSwitchingMenu = false;
+            _mode = MenuViewMode.FolderEntrySettings;
+            _editingFolderId = folder.Id;
+            _selectedIndex = 0;
+            RenderCurrentView();
+            SyncMouseInteractiveState();
+            Show();
+            Win32Helper.BringToTopMostNoActivate(this);
+        }
+        else if (_selectedIndex == 1)
+        {
+            _settingsService.Current.QuickFolders.Remove(folder);
+            _settingsService.Save();
+            EnterFoldersConfigMenu();
+        }
+    }
+
+    private void ReopenWheelIntoFoldersConfig(string? focusFolderId)
+    {
+        _isClosing = false;
+        _isSwitchingMenu = false;
+        _mode = MenuViewMode.FoldersConfigMenu;
+        _pageDirection = PageScrollDirection.None;
+        var totalItems = 1 + _settingsService.Current.QuickFolders.Count;
+
+        if (!string.IsNullOrEmpty(focusFolderId))
+        {
+            var idx = _settingsService.Current.QuickFolders.FindIndex(f =>
+                string.Equals(f.Id, focusFolderId, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                (_foldersConfigPage, _selectedIndex) = GetItemLocation(totalItems, idx + 1);
+            }
+            else
+            {
+                _foldersConfigPage = 0;
+                _selectedIndex = 0;
+            }
+        }
+        else
+        {
+            _foldersConfigPage = 0;
+            _selectedIndex = 0;
+        }
+
+        RenderCurrentView();
+        Show();
+        Win32Helper.BringToTopMostNoActivate(this);
+    }
+
+    private string? ShowFolderBrowserDialog(string title, string? initialPath = null)
+    {
+        Hide();
+        return NativeFolderDialog.PickFolder(title, initialPath);
+    }
+
+    private static void LaunchFolderInExplorer(string path)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"\"{path}\"",
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+            // Ignore explorer launch errors gracefully.
+        }
+    }
+
+    private LauncherAppEntry? FindLauncherAppById(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        return _settingsService.Current.LauncherApps.FirstOrDefault(a =>
+            string.Equals(a.Id, id, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void EnterAppsLauncherMode()
+    {
+        TransitionToView(() =>
+        {
+            _appsLauncherPage = 0;
+            _pageDirection = PageScrollDirection.None;
+            _mode = MenuViewMode.AppsLauncher;
+            var slots = _settingsService.Current.LauncherAppSlots;
+            var firstNonEmpty = slots.FindIndex(s => !string.IsNullOrEmpty(s));
+            if (firstNonEmpty >= 0)
+            {
+                (_appsLauncherPage, _selectedIndex) = GetItemLocation(slots.Count, firstNonEmpty);
+            }
+            else
+            {
+                _selectedIndex = BackPetalIndex;
+            }
+        });
+    }
+
+    private void HandleAppsLauncherConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            TransitionToView(() =>
+            {
+                _mode = MenuViewMode.MainMenu;
+                _selectedIndex = FindMainMenuSlotIndex("apps");
+            });
+            return;
+        }
+
+        var slots = _settingsService.Current.LauncherAppSlots;
+        var slotIdx = GetItemIndexForPetal(slots.Count, _appsLauncherPage, _selectedIndex);
+        if (slotIdx < 0)
+        {
+            return;
+        }
+
+        var app = FindLauncherAppById(slots[slotIdx]);
+        if (app != null)
+        {
+            CloseMenu();
+            AppLauncherService.Launch(app);
+        }
+    }
+
+    private void EnterAppsConfigMenu(string? focusAppId = null)
+    {
+        TransitionToView(() =>
+        {
+            _pageDirection = PageScrollDirection.None;
+            _mode = MenuViewMode.AppsConfigMenu;
+            var totalItems = 1 + _settingsService.Current.LauncherApps.Count;
+
+            if (!string.IsNullOrEmpty(focusAppId))
+            {
+                var appIdx = _settingsService.Current.LauncherApps.FindIndex(a =>
+                    string.Equals(a.Id, focusAppId, StringComparison.OrdinalIgnoreCase));
+                if (appIdx >= 0)
+                {
+                    (_appsConfigPage, _selectedIndex) = GetItemLocation(totalItems, appIdx + 1);
+                    return;
+                }
+            }
+
+            _appsConfigPage = 0;
+            _selectedIndex = 0;
+        });
+    }
+
+    private void HandleAppsConfigConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            EnterSettingsMenu("apps_config");
+            return;
+        }
+
+        var totalItems = 1 + _settingsService.Current.LauncherApps.Count;
+        var itemIdx = GetItemIndexForPetal(totalItems, _appsConfigPage, _selectedIndex);
+        if (itemIdx < 0)
+        {
+            return;
+        }
+
+        if (itemIdx == 0)
+        {
+            OpenAppPickerToAdd();
+            return;
+        }
+
+        var appIndex = itemIdx - 1;
+        if (appIndex >= 0 && appIndex < _settingsService.Current.LauncherApps.Count)
+        {
+            var app = _settingsService.Current.LauncherApps[appIndex];
+            TransitionToView(() =>
+            {
+                _editingAppId = app.Id;
+                _mode = MenuViewMode.AppEntrySettings;
+                _selectedIndex = 0;
+            });
+        }
+    }
+
+    private void OpenAppPickerToAdd()
+    {
+        Hide();
+        var picker = new AppPickerWindow("Добавить приложение в колесо");
+        var picked = picker.ShowDialog() == true && !string.IsNullOrWhiteSpace(picker.SelectedTargetPath);
+
+        string? addedId = null;
+        if (picked)
+        {
+            var entry = new LauncherAppEntry
+            {
+                Name = picker.SelectedName ?? System.IO.Path.GetFileNameWithoutExtension(picker.SelectedTargetPath!),
+                TargetPath = picker.SelectedTargetPath!,
+                IconPath = picker.SelectedIconPath,
+                RunAsAdmin = false
+            };
+            _settingsService.Current.LauncherApps.Add(entry);
+            _settingsService.Save();
+            addedId = entry.Id;
+        }
+
+        ReopenWheelIntoAppsConfig(addedId);
+    }
+
+    private void OpenAppPickerToReplace(LauncherAppEntry target)
+    {
+        Hide();
+        var picker = new AppPickerWindow($"Заменить «{target.Name}»");
+        if (picker.ShowDialog() == true && !string.IsNullOrWhiteSpace(picker.SelectedTargetPath))
+        {
+            target.Name = picker.SelectedName ?? System.IO.Path.GetFileNameWithoutExtension(picker.SelectedTargetPath);
+            target.TargetPath = picker.SelectedTargetPath;
+            target.IconPath = picker.SelectedIconPath;
+            _settingsService.Save();
+        }
+
+        _isClosing = false;
+        _isSwitchingMenu = false;
+        _mode = MenuViewMode.AppEntrySettings;
+        _editingAppId = target.Id;
+        _selectedIndex = 0;
+        RenderCurrentView();
+        Show();
+        Win32Helper.BringToTopMostNoActivate(this);
+    }
+
+    private void ReopenWheelIntoAppsConfig(string? focusAppId)
+    {
+        _isClosing = false;
+        _isSwitchingMenu = false;
+        _mode = MenuViewMode.AppsConfigMenu;
+        _pageDirection = PageScrollDirection.None;
+        var totalItems = 1 + _settingsService.Current.LauncherApps.Count;
+
+        if (!string.IsNullOrEmpty(focusAppId))
+        {
+            var idx = _settingsService.Current.LauncherApps.FindIndex(a =>
+                string.Equals(a.Id, focusAppId, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                (_appsConfigPage, _selectedIndex) = GetItemLocation(totalItems, idx + 1);
+            }
+            else
+            {
+                _appsConfigPage = 0;
+                _selectedIndex = 0;
+            }
+        }
+        else
+        {
+            _appsConfigPage = 0;
+            _selectedIndex = 0;
+        }
+
+        RenderCurrentView();
+        Show();
+        Win32Helper.BringToTopMostNoActivate(this);
+    }
+
+    private void HandleAppEntrySettingsConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            EnterAppsConfigMenu(_editingAppId);
+            return;
+        }
+
+        var app = FindLauncherAppById(_editingAppId);
+        if (app == null)
+        {
+            EnterAppsConfigMenu();
+            return;
+        }
+
+        if (_selectedIndex == 0)
+        {
+            app.RunAsAdmin = !app.RunAsAdmin;
+            _settingsService.Save();
+            UpdateCenterText();
+        }
+        else if (_selectedIndex == 1)
+        {
+            OpenAppPickerToReplace(app);
+        }
+        else if (_selectedIndex == 2)
+        {
+            _settingsService.Current.LauncherApps.RemoveAll(a =>
+                string.Equals(a.Id, app.Id, StringComparison.OrdinalIgnoreCase));
+            _settingsService.Save();
+            _editingAppId = null;
+            EnterAppsConfigMenu();
+        }
+    }
+
+
+    private void BuildAppsLauncher()
+    {
+        var slots = _settingsService.Current.LauncherAppSlots;
+        var hasPaging = NeedsPaging(slots.Count);
+        var totalPages = GetPageCount(slots.Count);
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isPagePetal = hasPaging && index == PageScrollPetalIndex;
+            var isBackPetal = index == BackPetalIndex;
+            var slotIdx = (!isPagePetal && !isBackPetal)
+                ? GetItemIndexForPetal(slots.Count, _appsLauncherPage, index)
+                : -1;
+            var app = slotIdx >= 0 ? FindLauncherAppById(slots[slotIdx]) : null;
+            var isEmpty = !isPagePetal && !isBackPetal && app == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (isPagePetal)
+                {
+                    AttachPageScrollPetal(container, center, _appsLauncherPage, totalPages, registerStyle);
+                }
+                else if (isBackPetal)
+                {
+                    AttachIconSlot(container, center, "back", 22.0, registerStyle);
+                }
+                else if (app != null)
+                {
+                    var host = new ContentControl { IsHitTestVisible = false };
+                    PlaceCenteredIn(container, host, center, 28.0, 28.0);
+                    registerStyle((_, fg) => host.Content = CreateLauncherAppVisual(app, fg, 26.0));
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildAppsConfigMenu()
+    {
+        var apps = _settingsService.Current.LauncherApps;
+        var totalItems = 1 + apps.Count;
+        var hasPaging = NeedsPaging(totalItems);
+        var totalPages = GetPageCount(totalItems);
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isPagePetal = hasPaging && index == PageScrollPetalIndex;
+            var isBackPetal = index == BackPetalIndex;
+            var itemIdx = (!isPagePetal && !isBackPetal)
+                ? GetItemIndexForPetal(totalItems, _appsConfigPage, index)
+                : -1;
+            var isAdd = itemIdx == 0;
+            var app = (itemIdx > 0 && itemIdx - 1 < apps.Count) ? apps[itemIdx - 1] : null;
+            var isEmpty = !isPagePetal && !isBackPetal && !isAdd && app == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (isPagePetal)
+                {
+                    AttachPageScrollPetal(container, center, _appsConfigPage, totalPages, registerStyle);
+                }
+                else if (isBackPetal)
+                {
+                    AttachIconSlot(container, center, "back", 22.0, registerStyle);
+                }
+                else if (isAdd)
+                {
+                    AttachIconSlot(container, center, "add", 22.0, registerStyle);
+                }
+                else if (app != null)
+                {
+                    var host = new ContentControl { IsHitTestVisible = false };
+                    PlaceCenteredIn(container, host, center, 28.0, 28.0);
+                    registerStyle((_, fg) => host.Content = CreateLauncherAppVisual(app, fg, 24.0));
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildAppEntrySettings()
+    {
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var iconName = index switch
+            {
+                0 => "shield",
+                1 => "replace",
+                2 => "trash",
+                BackPetalIndex => "back",
+                _ => null
+            };
+            var isEmpty = iconName == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (iconName != null)
+                {
+                    AttachIconSlot(container, center, iconName, 22.0, registerStyle);
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildFoldersLauncher()
+    {
+        var slots = _settingsService.Current.QuickFolderSlots;
+        var hasPaging = NeedsPaging(slots.Count);
+        var totalPages = GetPageCount(slots.Count);
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isPagePetal = hasPaging && index == PageScrollPetalIndex;
+            var isBackPetal = index == BackPetalIndex;
+            var slotIdx = (!isPagePetal && !isBackPetal)
+                ? GetItemIndexForPetal(slots.Count, _foldersLauncherPage, index)
+                : -1;
+            var folder = slotIdx >= 0 ? FindQuickFolderById(slots[slotIdx]) : null;
+            var isEmpty = !isPagePetal && !isBackPetal && folder == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (isPagePetal)
+                {
+                    AttachPageScrollPetal(container, center, _foldersLauncherPage, totalPages, registerStyle);
+                }
+                else if (isBackPetal)
+                {
+                    AttachIconSlot(container, center, "back", 22.0, registerStyle);
+                }
+                else if (folder != null)
+                {
+                    AttachFolderPetalVisual(container, center, folder.Name, registerStyle);
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildFoldersConfigMenu()
+    {
+        var folders = _settingsService.Current.QuickFolders;
+        var totalItems = 1 + folders.Count;
+        var hasPaging = NeedsPaging(totalItems);
+        var totalPages = GetPageCount(totalItems);
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isPagePetal = hasPaging && index == PageScrollPetalIndex;
+            var isBackPetal = index == BackPetalIndex;
+            var itemIdx = (!isPagePetal && !isBackPetal)
+                ? GetItemIndexForPetal(totalItems, _foldersConfigPage, index)
+                : -1;
+            var isAdd = itemIdx == 0;
+            var folder = (itemIdx > 0 && itemIdx - 1 < folders.Count) ? folders[itemIdx - 1] : null;
+            var isEmpty = !isPagePetal && !isBackPetal && !isAdd && folder == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (isPagePetal)
+                {
+                    AttachPageScrollPetal(container, center, _foldersConfigPage, totalPages, registerStyle);
+                }
+                else if (isBackPetal)
+                {
+                    AttachIconSlot(container, center, "back", 22.0, registerStyle);
+                }
+                else if (isAdd)
+                {
+                    AttachIconSlot(container, center, "add", 22.0, registerStyle);
+                }
+                else if (folder != null)
+                {
+                    AttachFolderPetalVisual(container, center, folder.Name, registerStyle);
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildFolderEntrySettings()
+    {
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var iconName = index switch
+            {
+                0 => "replace",
+                1 => "trash",
+                BackPetalIndex => "back",
+                _ => null
+            };
+            var isEmpty = iconName == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (iconName != null)
+                {
+                    AttachIconSlot(container, center, iconName, 22.0, registerStyle);
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void AttachFolderPetalVisual(
+        Canvas container,
+        System.Windows.Point center,
+        string folderName,
+        Action<Action<bool, SolidColorBrush>> registerStyle)
+    {
+        var iconElement = _icons.GetIcon("folder", _theme.TextBrush, 18.0);
+        var iconHost = new ContentControl
+        {
+            Content = iconElement,
+            HorizontalContentAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalContentAlignment = System.Windows.VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+        var nameBlock = new TextBlock
+        {
+            Text = Truncate(folderName, 8),
+            FontFamily = _theme.UiFont,
+            FontSize = 9,
+            FontWeight = FontWeights.Medium,
+            TextAlignment = TextAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 46,
+            Margin = new Thickness(0, 1, 0, 0),
+            IsHitTestVisible = false
+        };
+
+        var stack = CreateCenteredStack(iconHost, nameBlock);
+        PlaceCenteredIn(container, stack, center, 48, 32);
+
+        registerStyle((_, fg) =>
+        {
+            IconProvider.RecolorIcon(iconElement, fg);
+            nameBlock.Foreground = fg;
+        });
+    }
+
+    private FrameworkElement CreateLauncherAppVisual(LauncherAppEntry? app, SolidColorBrush fg, double size)
+    {
+        if (app != null)
+        {
+            var icon = AppLauncherService.GetAppIcon(app);
+            if (icon != null)
+            {
+                var img = new System.Windows.Controls.Image
+                {
+                    Source = icon,
+                    Width = size,
+                    Height = size,
+                    Stretch = Stretch.Uniform,
+                    IsHitTestVisible = false
+                };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                return img;
+            }
+        }
+
+        var name = app?.Name ?? "?";
+        var initials = name.Substring(0, Math.Min(2, name.Length)).ToUpperInvariant();
+        return new TextBlock
+        {
+            Text = initials,
+            Foreground = fg,
+            FontFamily = _theme.UiFont,
+            FontSize = Math.Max(12, size * 0.55),
+            FontWeight = FontWeights.Bold,
+            TextAlignment = TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+    }
+}
