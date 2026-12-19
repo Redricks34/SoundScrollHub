@@ -412,15 +412,30 @@ public partial class App : System.Windows.Application
 
     private static Icon CreateMinimalTrayIcon()
     {
+        try
+        {
+            var uri = new Uri("pack://application:,,,/Assets/app.ico", UriKind.Absolute);
+            var resourceInfo = GetResourceStream(uri);
+            if (resourceInfo?.Stream != null)
+            {
+                using var stream = resourceInfo.Stream;
+                return new Icon(stream, new System.Drawing.Size(32, 32));
+            }
+        }
+        catch
+        {
+            // Fall through to GDI fallback if resource stream is unavailable.
+        }
+
         using var bmp = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bmp))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Color.Transparent);
 
-            using var outerPen = new Pen(Color.FromArgb(244, 244, 245), 3f);
-            using var fillBrush = new SolidBrush(Color.FromArgb(24, 24, 27));
-            using var accentBrush = new SolidBrush(Color.FromArgb(245, 158, 11));
+            using var outerPen = new Pen(Color.FromArgb(237, 237, 237), 3f);
+            using var fillBrush = new SolidBrush(Color.FromArgb(20, 20, 22));
+            using var accentBrush = new SolidBrush(Color.FromArgb(229, 149, 0));
 
             g.FillEllipse(fillBrush, 3, 3, 26, 26);
             g.DrawEllipse(outerPen, 3, 3, 26, 26);
