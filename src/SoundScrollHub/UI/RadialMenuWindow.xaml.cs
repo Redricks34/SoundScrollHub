@@ -1449,6 +1449,7 @@ public partial class RadialMenuWindow : Window
         if (itemIdx == 0)
         {
             var selectedPath = ShowFolderBrowserDialog("Добавить папку в колесо");
+            string? addedId = null;
             if (!string.IsNullOrWhiteSpace(selectedPath))
             {
                 var entry = new QuickFolderEntry
@@ -1458,7 +1459,9 @@ public partial class RadialMenuWindow : Window
                 };
                 _settingsService.Current.QuickFolders.Add(entry);
                 _settingsService.Save();
+                addedId = entry.Id;
             }
+            ReopenWheelIntoFoldersConfig(addedId);
             return;
         }
 
@@ -1498,6 +1501,15 @@ public partial class RadialMenuWindow : Window
                 folder.Name = SettingsService.ExtractFolderName(selectedPath);
                 _settingsService.Save();
             }
+
+            _isClosing = false;
+            _isSwitchingMenu = false;
+            _mode = MenuViewMode.FolderEntrySettings;
+            _editingFolderId = folder.Id;
+            _selectedIndex = 0;
+            RenderCurrentView();
+            Show();
+            Win32Helper.BringToTopMostNoActivate(this);
         }
         else if (_selectedIndex == 1)
         {
@@ -1505,6 +1517,39 @@ public partial class RadialMenuWindow : Window
             _settingsService.Save();
             EnterFoldersConfigMenu();
         }
+    }
+
+    private void ReopenWheelIntoFoldersConfig(string? focusFolderId)
+    {
+        _isClosing = false;
+        _isSwitchingMenu = false;
+        _mode = MenuViewMode.FoldersConfigMenu;
+        _pageDirection = PageScrollDirection.None;
+        var totalItems = 1 + _settingsService.Current.QuickFolders.Count;
+
+        if (!string.IsNullOrEmpty(focusFolderId))
+        {
+            var idx = _settingsService.Current.QuickFolders.FindIndex(f =>
+                string.Equals(f.Id, focusFolderId, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                (_foldersConfigPage, _selectedIndex) = GetItemLocation(totalItems, idx + 1);
+            }
+            else
+            {
+                _foldersConfigPage = 0;
+                _selectedIndex = 0;
+            }
+        }
+        else
+        {
+            _foldersConfigPage = 0;
+            _selectedIndex = 0;
+        }
+
+        RenderCurrentView();
+        Show();
+        Win32Helper.BringToTopMostNoActivate(this);
     }
 
     private string? ShowFolderBrowserDialog(string title, string? initialPath = null)
