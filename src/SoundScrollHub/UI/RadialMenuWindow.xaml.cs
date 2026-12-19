@@ -957,13 +957,16 @@ public partial class RadialMenuWindow : Window
             var totalPages = GetPageCount(_audioApps.Count);
             if (totalPages > 1)
             {
-                var step = _pageDirection == PageScrollDirection.Backward ? -1 : 1;
-                _currentPage = (_currentPage + step) % totalPages;
-                if (_currentPage < 0)
+                if (_pageDirection == PageScrollDirection.Backward && _currentPage > 0)
                 {
-                    _currentPage += totalPages;
+                    _currentPage--;
+                    RenderCurrentView();
                 }
-                RenderCurrentView();
+                else if (_pageDirection == PageScrollDirection.Forward && _currentPage < totalPages - 1)
+                {
+                    _currentPage++;
+                    RenderCurrentView();
+                }
             }
             return;
         }
@@ -1049,23 +1052,77 @@ public partial class RadialMenuWindow : Window
         var totalPages = GetPageCount(totalItems);
         if (nextIndex == PageScrollPetalIndex && totalPages > 1)
         {
+            // Clockwise (right -> bottom): strictly forward, no wrap past last page
             if (prevIndex == 3 || delta > 0)
             {
-                _pageDirection = PageScrollDirection.Forward;
-                currentPage = (currentPage + 1) % totalPages;
-                return true;
+                if (currentPage < totalPages - 1)
+                {
+                    _pageDirection = PageScrollDirection.Forward;
+                    currentPage++;
+                    return true;
+                }
+
+                _pageDirection = PageScrollDirection.None;
+                return false;
             }
 
+            // Counter-clockwise (left -> bottom): strictly backward, no wrap before first page
             if (prevIndex == 5 || delta < 0)
             {
-                _pageDirection = PageScrollDirection.Backward;
-                currentPage = (currentPage - 1 + totalPages) % totalPages;
-                return true;
+                if (currentPage > 0)
+                {
+                    _pageDirection = PageScrollDirection.Backward;
+                    currentPage--;
+                    return true;
+                }
+
+                _pageDirection = PageScrollDirection.None;
+                return false;
             }
         }
 
         _pageDirection = PageScrollDirection.None;
         return false;
+    }
+
+    private string FormatPageCenterLabel()
+    {
+        return _pageDirection switch
+        {
+            PageScrollDirection.Forward => "Вперёд →",
+            PageScrollDirection.Backward => "← Назад",
+            _ => "Страница"
+        };
+    }
+
+    private string FormatPageArrowGlyph(bool isSelected, int currentPage, int totalPages)
+    {
+        if (totalPages <= 1)
+        {
+            return "—";
+        }
+
+        if (isSelected && _pageDirection == PageScrollDirection.Forward)
+        {
+            return "»";
+        }
+
+        if (isSelected && _pageDirection == PageScrollDirection.Backward)
+        {
+            return "«";
+        }
+
+        if (currentPage <= 0)
+        {
+            return "»";
+        }
+
+        if (currentPage >= totalPages - 1)
+        {
+            return "«";
+        }
+
+        return "« »";
     }
 
     private AudioAppEntry? GetAppAtPetalIndex(int petalIndex)
@@ -2374,8 +2431,7 @@ public partial class RadialMenuWindow : Window
 
                 if (NeedsPaging(_audioApps.Count) && _selectedIndex == PageScrollPetalIndex)
                 {
-                    var dirLabel = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
-                    return (dirLabel, $"{_currentPage + 1}/{totalPages}");
+                    return (FormatPageCenterLabel(), $"{_currentPage + 1}/{totalPages}");
                 }
 
                 var selectedApp = GetAppAtPetalIndex(_selectedIndex);
@@ -2406,8 +2462,7 @@ public partial class RadialMenuWindow : Window
 
                 if (NeedsPaging(slots.Count) && _selectedIndex == PageScrollPetalIndex)
                 {
-                    var dirLabel = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
-                    return (dirLabel, $"{_settingsPage + 1}/{totalPages}");
+                    return (FormatPageCenterLabel(), $"{_settingsPage + 1}/{totalPages}");
                 }
 
                 var itemIdx = GetItemIndexForPetal(slots.Count, _settingsPage, _selectedIndex);
@@ -2463,8 +2518,7 @@ public partial class RadialMenuWindow : Window
 
                 if (NeedsPaging(_themePacks.Count) && _selectedIndex == PageScrollPetalIndex)
                 {
-                    var dirLabel = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
-                    return (dirLabel, $"{_themePage + 1}/{totalPages}");
+                    return (FormatPageCenterLabel(), $"{_themePage + 1}/{totalPages}");
                 }
 
                 var pack = GetThemePackAtPetalIndex(_selectedIndex);
@@ -2570,8 +2624,7 @@ public partial class RadialMenuWindow : Window
 
                 if (NeedsPaging(slots.Count) && _selectedIndex == PageScrollPetalIndex)
                 {
-                    var dirLabel = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
-                    return (dirLabel, $"{_appsLauncherPage + 1}/{totalPages}");
+                    return (FormatPageCenterLabel(), $"{_appsLauncherPage + 1}/{totalPages}");
                 }
 
                 var slotIdx = GetItemIndexForPetal(slots.Count, _appsLauncherPage, _selectedIndex);
@@ -2599,8 +2652,7 @@ public partial class RadialMenuWindow : Window
 
                 if (NeedsPaging(totalItems) && _selectedIndex == PageScrollPetalIndex)
                 {
-                    var dirLabel = _pageDirection == PageScrollDirection.Backward ? "← Назад" : "Вперёд →";
-                    return (dirLabel, $"{_appsConfigPage + 1}/{totalPages}");
+                    return (FormatPageCenterLabel(), $"{_appsConfigPage + 1}/{totalPages}");
                 }
 
                 var itemIdx = GetItemIndexForPetal(totalItems, _appsConfigPage, _selectedIndex);
@@ -2874,13 +2926,7 @@ public partial class RadialMenuWindow : Window
 
                     registerStyle((isSelected, fg) =>
                     {
-                        arrowBlock.Text = totalPages <= 1
-                            ? "—"
-                            : isSelected && _pageDirection == PageScrollDirection.Forward
-                                ? "»"
-                                : isSelected && _pageDirection == PageScrollDirection.Backward
-                                    ? "«"
-                                    : "« »";
+                        arrowBlock.Text = FormatPageArrowGlyph(isSelected, _currentPage, totalPages);
                         arrowBlock.Foreground = fg;
                         pageBlock.Foreground = fg;
                     });
@@ -3553,13 +3599,7 @@ public partial class RadialMenuWindow : Window
 
         registerStyle((isSelected, fg) =>
         {
-            arrowBlock.Text = totalPages <= 1
-                ? "—"
-                : isSelected && _pageDirection == PageScrollDirection.Forward
-                    ? "»"
-                    : isSelected && _pageDirection == PageScrollDirection.Backward
-                        ? "«"
-                        : "« »";
+            arrowBlock.Text = FormatPageArrowGlyph(isSelected, currentPage, totalPages);
             arrowBlock.Foreground = fg;
             pageBlock.Foreground = fg;
         });
