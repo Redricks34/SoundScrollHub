@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 
 namespace SoundScrollHub.Updates;
@@ -250,26 +251,40 @@ public sealed class UpdateService
             }
 
             var currentPid = Environment.ProcessId;
-            var scriptPath = Path.Combine(tempDir, "apply_update.cmd");
-            var script =
-                "@echo off\r\n" +
-                "setlocal\r\n" +
-                ":wait\r\n" +
-                $"tasklist /FI \"PID eq {currentPid}\" 2>NUL | find /I \"{currentPid}\" >NUL\r\n" +
-                "if not errorlevel 1 (\r\n" +
-                "  timeout /t 1 /nobreak >NUL\r\n" +
-                "  goto wait\r\n" +
-                ")\r\n" +
-                $"copy /Y \"{extractedExe}\" \"{targetExe}\" >NUL\r\n" +
-                $"start \"\" \"{targetExe}\" --restart\r\n" +
-                $"rmdir /S /Q \"{tempDir}\" >NUL 2>&1\r\n";
+            var scriptPath = Path.Combine(tempDir, "apply_update.ps1");
 
-            await File.WriteAllTextAsync(scriptPath, script).ConfigureAwait(false);
+            static string PsQuote(string s) => "'" + s.Replace("'", "''") + "'";
+
+            var script =
+                "$ErrorActionPreference = 'SilentlyContinue'\r\n" +
+                $"$procId = {currentPid}\r\n" +
+                $"$src = {PsQuote(extractedExe)}\r\n" +
+                $"$dst = {PsQuote(targetExe)}\r\n" +
+                $"$tmp = {PsQuote(tempDir)}\r\n" +
+                "for ($i = 0; $i -lt 120; $i++) {\r\n" +
+                "    if (-not (Get-Process -Id $procId -ErrorAction SilentlyContinue)) { break }\r\n" +
+                "    Start-Sleep -Milliseconds 250\r\n" +
+                "}\r\n" +
+                "for ($i = 0; $i -lt 15; $i++) {\r\n" +
+                "    try {\r\n" +
+                "        Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop\r\n" +
+                "        break\r\n" +
+                "    } catch {\r\n" +
+                "        Start-Sleep -Milliseconds 300\r\n" +
+                "    }\r\n" +
+                "}\r\n" +
+                "Start-Process -FilePath $dst -ArgumentList '--restart'\r\n" +
+                "Start-Sleep -Milliseconds 500\r\n" +
+                "Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue\r\n";
+
+            // UTF-8 with BOM so Windows PowerShell 5.1 reads Cyrillic and any Unicode paths cleanly.
+            var utf8Bom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+            await File.WriteAllTextAsync(scriptPath, script, utf8Bom).ConfigureAwait(false);
 
             Process.Start(new ProcessStartInfo
             {
-                FileName = "cmd.exe",
-                Arguments = $"/C \"\"{scriptPath}\"\"",
+                FileName = "powershell.exe",
+                Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WindowStyle = ProcessWindowStyle.Hidden
