@@ -105,6 +105,16 @@ public partial class RadialMenuWindow : Window
 
     private static readonly IEasingFunction PetalSlideEase = new CubicEase { EasingMode = EasingMode.EaseOut };
     private static readonly IEasingFunction PetalTuckEase = new CubicEase { EasingMode = EasingMode.EaseIn };
+    private static readonly SolidColorBrush HitTestCaptureBrush = CreateFrozenBrush(0x01, 0x00, 0x00, 0x00);
+    private static readonly SolidColorBrush DialMinorTickBrush = CreateFrozenBrush(0x28, 0xED, 0xED, 0xED);
+    private static readonly SolidColorBrush DialMajorTickBrush = CreateFrozenBrush(0x66, 0xED, 0xED, 0xED);
+
+    private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(a, r, g, b));
+        brush.Freeze();
+        return brush;
+    }
 
     private readonly SettingsService _settingsService = new();
     private readonly ThemeManager _theme;
@@ -126,6 +136,12 @@ public partial class RadialMenuWindow : Window
     private ScaleTransform? _centerScale;
     private TextBlock? _centerTitleBlock;
     private TextBlock? _centerSubtitleBlock;
+    private Path? _dialArcPath;
+    private Ellipse? _dialFullRing;
+    private TextBlock? _dialValueBlock;
+    private bool? _lastMouseInteractive;
+    private Typeface? _cachedTitleTypeface;
+    private readonly Dictionary<(string Title, int MaxWidthPx), double> _centerTitleSizeCache = new();
     private bool _isClosing;
     private bool _isSwitchingMenu;
     private int _transitionGeneration;
@@ -203,6 +219,11 @@ public partial class RadialMenuWindow : Window
         _requestAppShutdown = requestAppShutdown;
         _theme = new ThemeManager(_settingsService.Current.ActiveTheme);
         _icons = new IconProvider(_theme);
+        _theme.ThemeReloaded += () =>
+        {
+            _cachedTitleTypeface = null;
+            _centerTitleSizeCache.Clear();
+        };
 
         _updateService.StateChanged += () =>
         {
@@ -216,7 +237,12 @@ public partial class RadialMenuWindow : Window
         };
 
         InitializeComponent();
-        SourceInitialized += (_, _) => Win32Helper.ApplyOverlayWindowStyles(this);
+        SourceInitialized += (_, _) =>
+        {
+            Win32Helper.ApplyOverlayWindowStyles(this);
+            _lastMouseInteractive = false;
+            SyncMouseInteractiveState();
+        };
 
         MenuCanvas.MouseLeftButtonDown += MenuCanvas_EditorMouseDown;
         MenuCanvas.MouseMove += MenuCanvas_EditorMouseMove;
@@ -600,7 +626,7 @@ public partial class RadialMenuWindow : Window
         if (_mode == MenuViewMode.VolumeStepAdjust)
         {
             _pendingVolumeStep = Math.Clamp(_pendingVolumeStep + delta, 1, 100);
-            RenderCurrentView();
+            UpdateCircularDialInPlace(_pendingVolumeStep, $"±{_pendingVolumeStep}%");
             return;
         }
 
@@ -1066,7 +1092,7 @@ public partial class RadialMenuWindow : Window
         var nextVolume = nextPercent / 100f;
 
         _mixerService.QueueSetAppVolume(_activeApp, nextVolume, unmuteIfIncreasing: delta > 0);
-        RenderCurrentView();
+        UpdateCircularDialInPlace(nextPercent, _activeApp.IsMuted ? "MUTE" : $"{nextPercent}%");
     }
 
     private void DisarmBackConfirmation()
@@ -2014,8 +2040,14 @@ public partial class RadialMenuWindow : Window
             MenuCanvas.ReleaseMouseCapture();
         }
 
+        if (_lastMouseInteractive == enabled)
+        {
+            return;
+        }
+
+        _lastMouseInteractive = enabled;
         MenuCanvas.Background = enabled
-            ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x01, 0x00, 0x00, 0x00))
+            ? HitTestCaptureBrush
             : System.Windows.Media.Brushes.Transparent;
         Win32Helper.SetOverlayClickThrough(this, clickThrough: !enabled);
     }
@@ -2760,6 +2792,9 @@ public partial class RadialMenuWindow : Window
             SyncMouseInteractiveState();
         }
 
+        _dialArcPath = null;
+        _dialFullRing = null;
+        _dialValueBlock = null;
         MenuCanvas.Children.Clear();
         _petalSlots = new PetalVisualSlot?[PetalCount];
         _centerContainer = null;
@@ -3029,36 +3064,50 @@ public partial class RadialMenuWindow : Window
 
         var maxWidth = (_theme.Config.CenterCircleRadius * 2.0) - 10.0;
         var baseSize = _theme.Config.CenterTitleFontSize;
-        var chosenSize = baseSize;
         var hasSpaces = title.Contains(' ');
         var longestWord = hasSpaces
             ? title.Split(' ', StringSplitOptions.RemoveEmptyEntries).OrderByDescending(w => w.Length).FirstOrDefault() ?? title
             : title;
 
+        var chosenSize = baseSize;
         if (!string.IsNullOrWhiteSpace(longestWord))
         {
-            var typeface = new Typeface(_theme.UiFont, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
-            var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-
-            while (chosenSize > 8.5)
+            var cacheKey = (longestWord, (int)Math.Round(maxWidth));
+            if (_centerTitleSizeCache.TryGetValue(cacheKey, out var cachedSize))
             {
-                var ft = new FormattedText(
-                    longestWord,
-                    System.Globalization.CultureInfo.CurrentUICulture,
-                    System.Windows.FlowDirection.LeftToRight,
-                    typeface,
-                    chosenSize,
-                    _theme.TextBrush,
-                    new NumberSubstitution(),
-                    TextFormattingMode.Display,
-                    dpi);
+                chosenSize = cachedSize;
+            }
+            else
+            {
+                _cachedTitleTypeface ??= new Typeface(_theme.UiFont, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
+                var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 
-                if (ft.WidthIncludingTrailingWhitespace <= maxWidth)
+                while (chosenSize > 8.5)
                 {
-                    break;
+                    var ft = new FormattedText(
+                        longestWord,
+                        System.Globalization.CultureInfo.CurrentUICulture,
+                        System.Windows.FlowDirection.LeftToRight,
+                        _cachedTitleTypeface,
+                        chosenSize,
+                        _theme.TextBrush,
+                        new NumberSubstitution(),
+                        TextFormattingMode.Display,
+                        dpi);
+
+                    if (ft.WidthIncludingTrailingWhitespace <= maxWidth)
+                    {
+                        break;
+                    }
+
+                    chosenSize -= 0.5;
                 }
 
-                chosenSize -= 0.5;
+                if (_centerTitleSizeCache.Count > 256)
+                {
+                    _centerTitleSizeCache.Clear();
+                }
+                _centerTitleSizeCache[cacheKey] = chosenSize;
             }
         }
 
@@ -4408,8 +4457,10 @@ public partial class RadialMenuWindow : Window
         string folderName,
         Action<Action<bool, SolidColorBrush>> registerStyle)
     {
+        var iconElement = _icons.GetIcon("folder", _theme.TextBrush, 18.0);
         var iconHost = new ContentControl
         {
+            Content = iconElement,
             HorizontalContentAlignment = System.Windows.HorizontalAlignment.Center,
             VerticalContentAlignment = System.Windows.VerticalAlignment.Center,
             IsHitTestVisible = false
@@ -4432,7 +4483,7 @@ public partial class RadialMenuWindow : Window
 
         registerStyle((_, fg) =>
         {
-            iconHost.Content = _icons.GetIcon("folder", fg, 18.0);
+            IconProvider.RecolorIcon(iconElement, fg);
             nameBlock.Foreground = fg;
         });
     }
@@ -4759,11 +4810,6 @@ public partial class RadialMenuWindow : Window
 
         // Subtle hardware encoder tick marks around the perimeter
         const int tickCount = 24;
-        var minorTickBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x28, 0xED, 0xED, 0xED));
-        minorTickBrush.Freeze();
-        var majorTickBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x66, 0xED, 0xED, 0xED));
-        majorTickBrush.Freeze();
-
         for (var t = 0; t < tickCount; t++)
         {
             var angleDeg = -90.0 + (t * (360.0 / tickCount));
@@ -4780,7 +4826,7 @@ public partial class RadialMenuWindow : Window
                 Y1 = p1.Y,
                 X2 = p2.X,
                 Y2 = p2.Y,
-                Stroke = isMajor ? majorTickBrush : minorTickBrush,
+                Stroke = isMajor ? DialMajorTickBrush : DialMinorTickBrush,
                 StrokeThickness = isMajor ? 1.5 : 1.0,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
@@ -4804,34 +4850,63 @@ public partial class RadialMenuWindow : Window
         Canvas.SetTop(trackRing, ringEllipseOffset);
         MenuCanvas.Children.Add(trackRing);
 
+        _dialFullRing = new Ellipse
+        {
+            Width = ringEllipseSize,
+            Height = ringEllipseSize,
+            Fill = System.Windows.Media.Brushes.Transparent,
+            Stroke = _theme.ActiveSurfaceBrush,
+            StrokeThickness = DialRingThickness,
+            Visibility = percent >= 100 ? Visibility.Visible : Visibility.Collapsed,
+            IsHitTestVisible = false
+        };
+        Canvas.SetLeft(_dialFullRing, ringEllipseOffset);
+        Canvas.SetTop(_dialFullRing, ringEllipseOffset);
+        MenuCanvas.Children.Add(_dialFullRing);
+
+        _dialArcPath = new Path
+        {
+            Stroke = _theme.ActiveSurfaceBrush,
+            StrokeThickness = DialRingThickness,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            Visibility = percent is > 0 and < 100 ? Visibility.Visible : Visibility.Collapsed,
+            IsHitTestVisible = false
+        };
+        if (percent is > 0 and < 100)
+        {
+            var sweepDegrees = (percent / 100.0) * 360.0;
+            _dialArcPath.Data = RadialGeometry.CreateArc(Center, DialRingRadius, -90.0, -90.0 + sweepDegrees);
+        }
+        MenuCanvas.Children.Add(_dialArcPath);
+    }
+
+    private void UpdateCircularDialInPlace(int percent, string primaryValue)
+    {
+        if (_dialArcPath == null || _dialFullRing == null || _dialValueBlock == null)
+        {
+            RenderCurrentView();
+            return;
+        }
+
+        _dialValueBlock.Text = primaryValue;
+
         if (percent >= 100)
         {
-            var fullRing = new Ellipse
-            {
-                Width = ringEllipseSize,
-                Height = ringEllipseSize,
-                Fill = System.Windows.Media.Brushes.Transparent,
-                Stroke = _theme.ActiveSurfaceBrush,
-                StrokeThickness = DialRingThickness,
-                IsHitTestVisible = false
-            };
-            Canvas.SetLeft(fullRing, ringEllipseOffset);
-            Canvas.SetTop(fullRing, ringEllipseOffset);
-            MenuCanvas.Children.Add(fullRing);
+            _dialFullRing.Visibility = Visibility.Visible;
+            _dialArcPath.Visibility = Visibility.Collapsed;
         }
         else if (percent > 0)
         {
+            _dialFullRing.Visibility = Visibility.Collapsed;
             var sweepDegrees = (percent / 100.0) * 360.0;
-            var arcPath = new Path
-            {
-                Data = RadialGeometry.CreateArc(Center, DialRingRadius, -90.0, -90.0 + sweepDegrees),
-                Stroke = _theme.ActiveSurfaceBrush,
-                StrokeThickness = DialRingThickness,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                IsHitTestVisible = false
-            };
-            MenuCanvas.Children.Add(arcPath);
+            _dialArcPath.Data = RadialGeometry.CreateArc(Center, DialRingRadius, -90.0, -90.0 + sweepDegrees);
+            _dialArcPath.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _dialFullRing.Visibility = Visibility.Collapsed;
+            _dialArcPath.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -4869,6 +4944,7 @@ public partial class RadialMenuWindow : Window
             LineHeight = _theme.Config.DialValueFontSize + 2
         };
         Typography.SetNumeralAlignment(valueBlock, FontNumeralAlignment.Tabular);
+        _dialValueBlock = valueBlock;
         stack.Children.Add(valueBlock);
 
         stack.Children.Add(new TextBlock
@@ -4993,14 +5069,16 @@ public partial class RadialMenuWindow : Window
         double size,
         Action<Action<bool, SolidColorBrush>> registerStyle)
     {
+        var iconElement = _icons.GetIcon(iconName, _theme.TextBrush, size);
         var host = new ContentControl
         {
+            Content = iconElement,
             HorizontalContentAlignment = System.Windows.HorizontalAlignment.Center,
             VerticalContentAlignment = System.Windows.VerticalAlignment.Center,
             IsHitTestVisible = false
         };
         PlaceCenteredIn(container, host, center, size, size);
-        registerStyle((_, fg) => host.Content = _icons.GetIcon(iconName, fg, size));
+        registerStyle((_, fg) => IconProvider.RecolorIcon(iconElement, fg));
     }
 
     private static StackPanel CreateCenteredStack(params UIElement[] children)

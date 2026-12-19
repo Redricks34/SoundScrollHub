@@ -47,20 +47,43 @@ public static class AppLauncherService
         "unins", "uninst", "setup", "install", "crash", "updater", "update", "helper", "redist", "vcredist", "dxsetup"
     };
 
+    private static readonly Regex SteamLibraryPathRegex =
+        new("\"path\"\\s+\"([^\"]+)\"", RegexOptions.Compiled);
+
+    private static readonly Regex NormalizeNameRegex =
+        new(@"[\s\-_:™®©]+", RegexOptions.Compiled);
+
     private static readonly ConcurrentDictionary<string, ImageSource?> IconCache =
         new(StringComparer.OrdinalIgnoreCase);
 
-    public static List<DiscoveredApp> ScanInstalledApps()
+    private static readonly object ScanCacheLock = new();
+    private static List<DiscoveredApp>? _cachedScanResults;
+    private static DateTime _lastScanUtc = DateTime.MinValue;
+    private static readonly TimeSpan ScanCacheTtl = TimeSpan.FromMinutes(3);
+
+    private sealed record RawDiscoveredApp(string Name, string TargetPath, string? IconPath, string SourceLabel);
+
+    public static List<DiscoveredApp> ScanInstalledApps(bool forceRefresh = false)
     {
-        // Smart deduplication: higher-priority sources are inserted first so they win on name collisions.
+        lock (ScanCacheLock)
+        {
+            if (!forceRefresh &&
+                _cachedScanResults != null &&
+                (DateTime.UtcNow - _lastScanUtc) < ScanCacheTtl)
+            {
+                return _cachedScanResults;
+            }
+        }
+
+        // Smart deduplication BEFORE extracting Shell icons so we never read icons for discarded duplicates.
         // Priority:
         // 1) Steam protocol (preserves DRM/overlay/cloud saves)
         // 2) Epic Games protocol (preserves EOS/anti-cheat)
         // 3) Start Menu & Desktop shortcuts (.lnk/.url preserve launch arguments & real icons)
         // 4) Registry Uninstall direct .exe (fills in installed apps that have no shortcuts)
-        var seen = new Dictionary<string, DiscoveredApp>(StringComparer.OrdinalIgnoreCase);
+        var seen = new Dictionary<string, RawDiscoveredApp>(StringComparer.OrdinalIgnoreCase);
 
-        void TryAdd(DiscoveredApp app)
+        void TryAdd(RawDiscoveredApp app)
         {
             var key = NormalizeNameKey(app.Name);
             if (string.IsNullOrWhiteSpace(key) || IsIgnoredName(app.Name))
@@ -74,29 +97,32 @@ public static class AppLauncherService
             }
         }
 
-        foreach (var app in ScanSteamGames())
-        {
-            TryAdd(app);
-        }
+        foreach (var app in ScanSteamGames()) TryAdd(app);
+        foreach (var app in ScanEpicGames()) TryAdd(app);
+        foreach (var app in ScanShortcuts()) TryAdd(app);
+        foreach (var app in ScanRegistryInstalledApps()) TryAdd(app);
 
-        foreach (var app in ScanEpicGames())
-        {
-            TryAdd(app);
-        }
-
-        foreach (var app in ScanShortcuts())
-        {
-            TryAdd(app);
-        }
-
-        foreach (var app in ScanRegistryInstalledApps())
-        {
-            TryAdd(app);
-        }
-
-        return seen.Values
+        var ordered = seen.Values
             .OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+            .ToArray();
+
+        // Extract icons in parallel only for the deduplicated unique entries.
+        var results = new DiscoveredApp[ordered.Length];
+        Parallel.For(0, ordered.Length, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i =>
+        {
+            var raw = ordered[i];
+            var icon = GetShellIcon(raw.IconPath ?? raw.TargetPath);
+            results[i] = new DiscoveredApp(raw.Name, raw.TargetPath, raw.IconPath, raw.SourceLabel, icon);
+        });
+
+        var finalList = results.ToList();
+        lock (ScanCacheLock)
+        {
+            _cachedScanResults = finalList;
+            _lastScanUtc = DateTime.UtcNow;
+        }
+
+        return finalList;
     }
 
     public static ImageSource? GetAppIcon(LauncherAppEntry app)
@@ -224,9 +250,9 @@ public static class AppLauncherService
         }
     }
 
-    private static IEnumerable<DiscoveredApp> ScanSteamGames()
+    private static IEnumerable<RawDiscoveredApp> ScanSteamGames()
     {
-        var results = new List<DiscoveredApp>();
+        var results = new List<RawDiscoveredApp>();
         var steamPath = GetSteamInstallPath();
         if (string.IsNullOrWhiteSpace(steamPath) || !Directory.Exists(steamPath))
         {
@@ -240,7 +266,7 @@ public static class AppLauncherService
             try
             {
                 var content = File.ReadAllText(vdfPath);
-                foreach (Match m in Regex.Matches(content, "\"path\"\\s+\"([^\"]+)\""))
+                foreach (Match m in SteamLibraryPathRegex.Matches(content))
                 {
                     var lib = m.Groups[1].Value.Replace("\\\\", "\\");
                     if (Directory.Exists(lib))
@@ -300,14 +326,12 @@ public static class AppLauncherService
                     }
 
                     iconPath ??= File.Exists(steamExe) ? steamExe : null;
-                    var icon = GetShellIcon(iconPath);
 
-                    results.Add(new DiscoveredApp(
+                    results.Add(new RawDiscoveredApp(
                         name.Trim(),
                         $"steam://rungameid/{appId}",
                         iconPath,
-                        "Steam",
-                        icon));
+                        "Steam"));
                 }
                 catch
                 {
@@ -319,9 +343,9 @@ public static class AppLauncherService
         return results;
     }
 
-    private static IEnumerable<DiscoveredApp> ScanEpicGames()
+    private static IEnumerable<RawDiscoveredApp> ScanEpicGames()
     {
-        var results = new List<DiscoveredApp>();
+        var results = new List<RawDiscoveredApp>();
         var manifestsDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "Epic",
@@ -377,14 +401,12 @@ public static class AppLauncherService
                 }
 
                 var uri = $"com.epicgames.launcher://apps/{Uri.EscapeDataString($"{ns}:{itemId}:{appName}")}?action=launch&silent=true";
-                var icon = GetShellIcon(exePath);
 
-                results.Add(new DiscoveredApp(
+                results.Add(new RawDiscoveredApp(
                     displayName.Trim(),
                     uri,
                     exePath,
-                    "Epic Games",
-                    icon));
+                    "Epic Games"));
             }
             catch
             {
@@ -395,9 +417,9 @@ public static class AppLauncherService
         return results;
     }
 
-    private static IEnumerable<DiscoveredApp> ScanRegistryInstalledApps()
+    private static IEnumerable<RawDiscoveredApp> ScanRegistryInstalledApps()
     {
-        var results = new List<DiscoveredApp>();
+        var results = new List<RawDiscoveredApp>();
         var hives = new (RegistryKey Root, string SubKey)[]
         {
             (Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
@@ -451,23 +473,19 @@ public static class AppLauncherService
                             continue;
                         }
 
-                        // Skip generic launcher.exe entries (e.g. HoYoPlay registering individual games with launcher.exe
-                        // as DisplayIcon) unless the app itself is actually the launcher.
+                        // Skip generic launcher.exe entries registered for individual sub-apps unless the app itself is a launcher.
                         var exeFileName = Path.GetFileName(exePath);
                         if (string.Equals(exeFileName, "launcher.exe", StringComparison.OrdinalIgnoreCase) &&
-                            !displayName.Contains("launcher", StringComparison.OrdinalIgnoreCase) &&
-                            !displayName.Contains("hoyoplay", StringComparison.OrdinalIgnoreCase))
+                            !displayName.Contains("launcher", StringComparison.OrdinalIgnoreCase))
                         {
                             continue;
                         }
 
-                        var icon = GetShellIcon(exePath);
-                        results.Add(new DiscoveredApp(
+                        results.Add(new RawDiscoveredApp(
                             displayName.Trim(),
                             exePath,
                             exePath,
-                            "Установлено",
-                            icon));
+                            "Установлено"));
                     }
                     catch
                     {
@@ -484,9 +502,9 @@ public static class AppLauncherService
         return results;
     }
 
-    private static IEnumerable<DiscoveredApp> ScanShortcuts()
+    private static IEnumerable<RawDiscoveredApp> ScanShortcuts()
     {
-        var results = new List<DiscoveredApp>();
+        var results = new List<RawDiscoveredApp>();
         var roots = new (string Path, string Label)[]
         {
             (Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Пуск"),
@@ -510,8 +528,7 @@ public static class AppLauncherService
                     continue;
                 }
 
-                var icon = GetShellIcon(file);
-                results.Add(new DiscoveredApp(name, file, file, label, icon));
+                results.Add(new RawDiscoveredApp(name, file, file, label));
             }
         }
 
@@ -592,7 +609,7 @@ public static class AppLauncherService
 
     private static string NormalizeNameKey(string name)
     {
-        return Regex.Replace(name.Trim().ToLowerInvariant(), @"[\s\-_:™®©]+", " ").Trim();
+        return NormalizeNameRegex.Replace(name.Trim().ToLowerInvariant(), " ").Trim();
     }
 
     private static ImageSource? TryExtractUrlIcon(string urlFilePath)

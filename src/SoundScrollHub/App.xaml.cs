@@ -134,14 +134,14 @@ public partial class App : System.Windows.Application
 
             _updateTrayItem.Text = _updateService.Status switch
             {
-                UpdateStatus.Checking => "Checking for Updates...",
-                UpdateStatus.UpdateAvailable => $"Install Update ({_updateService.LatestRelease?.TagName})",
-                UpdateStatus.Downloading => $"Downloading Update ({_updateService.DownloadProgressPercent}%)...",
-                UpdateStatus.Installing => "Installing Update...",
-                UpdateStatus.UpToDate => $"Up to Date ({_updateService.CurrentVersionTag})",
-                UpdateStatus.DevBuildSkipped => $"Update Ready ({_updateService.LatestRelease?.TagName}, Dev)",
-                UpdateStatus.Error => "Check for Updates (Retry)",
-                _ => $"Check for Updates ({_updateService.CurrentVersionTag})"
+                UpdateStatus.Checking => "Проверка обновлений…",
+                UpdateStatus.UpdateAvailable => $"Установить обновление ({_updateService.LatestRelease?.TagName})",
+                UpdateStatus.Downloading => $"Загрузка обновления ({_updateService.DownloadProgressPercent}%)…",
+                UpdateStatus.Installing => "Установка обновления…",
+                UpdateStatus.UpToDate => $"Актуальная версия ({_updateService.CurrentVersionTag})",
+                UpdateStatus.DevBuildSkipped => $"Обновление готово ({_updateService.LatestRelease?.TagName}, Dev)",
+                UpdateStatus.Error => "Проверить обновления (повтор)",
+                _ => $"Проверить обновления ({_updateService.CurrentVersionTag})"
             };
         });
     }
@@ -312,16 +312,16 @@ public partial class App : System.Windows.Application
         var isAdmin = IsRunningAsAdministrator();
 
         var contextMenu = new Forms.ContextMenuStrip();
-        contextMenu.Items.Add("Toggle Menu", null, (_, _) => ToggleMenu());
-        contextMenu.Items.Add("Control Settings…", null, (_, _) => _radialMenu?.OpenInputSettingsDialog(isFirstRun: false));
+        contextMenu.Items.Add("Открыть / скрыть колесо", null, (_, _) => ToggleMenu());
+        contextMenu.Items.Add("Управление…", null, (_, _) => _radialMenu?.OpenInputSettingsDialog(isFirstRun: false));
         contextMenu.Items.Add(new Forms.ToolStripSeparator());
-        contextMenu.Items.Add("Open Themes Folder", null, (_, _) => OpenThemesFolder());
-        contextMenu.Items.Add("Create Template Theme", null, (_, _) => CreateTemplateTheme());
-        contextMenu.Items.Add("Reload Theme", null, (_, _) => _radialMenu?.ReloadTheme());
+        contextMenu.Items.Add("Папка тем", null, (_, _) => OpenThemesFolder());
+        contextMenu.Items.Add("Создать шаблон темы", null, (_, _) => CreateTemplateTheme());
+        contextMenu.Items.Add("Перезагрузить тему", null, (_, _) => _radialMenu?.ReloadTheme());
         contextMenu.Items.Add(new Forms.ToolStripSeparator());
 
         _updateTrayItem = new Forms.ToolStripMenuItem(
-            $"Check for Updates ({_updateService?.CurrentVersionTag ?? "v0.1.0"})",
+            $"Проверить обновления ({_updateService?.CurrentVersionTag ?? "v0.1.0"})",
             null,
             (_, _) => HandleTrayUpdateClick());
         contextMenu.Items.Add(_updateTrayItem);
@@ -329,7 +329,7 @@ public partial class App : System.Windows.Application
 
         if (isAdmin)
         {
-            var adminItem = new Forms.ToolStripMenuItem("Running as Administrator")
+            var adminItem = new Forms.ToolStripMenuItem("Запущено от администратора")
             {
                 Enabled = false,
                 Checked = true
@@ -338,16 +338,16 @@ public partial class App : System.Windows.Application
         }
         else
         {
-            contextMenu.Items.Add("Restart as Administrator", null, (_, _) => RestartAsAdministrator());
+            contextMenu.Items.Add("Перезапустить от администратора", null, (_, _) => RestartAsAdministrator());
         }
 
         contextMenu.Items.Add(new Forms.ToolStripSeparator());
-        contextMenu.Items.Add("Exit", null, (_, _) => Shutdown());
+        contextMenu.Items.Add("Выход", null, (_, _) => Shutdown());
 
         _trayIcon = new Forms.NotifyIcon
         {
             Icon = _generatedTrayIcon,
-            Text = isAdmin ? "SoundScrollHub (Admin)" : "SoundScrollHub",
+            Text = isAdmin ? "SoundScrollHub (Админ)" : "SoundScrollHub",
             ContextMenuStrip = contextMenu,
             Visible = true
         };

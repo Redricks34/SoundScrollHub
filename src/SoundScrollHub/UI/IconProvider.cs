@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -12,6 +13,7 @@ namespace SoundScrollHub.UI;
 public sealed class IconProvider
 {
     private const double MasterStroke = 1.75;
+    private static readonly ConcurrentDictionary<string, Geometry> ParsedGeometryCache = new(StringComparer.Ordinal);
 
     private readonly ThemeManager _theme;
     private readonly Dictionary<string, ImageSource?> _customIconCache = new(StringComparer.OrdinalIgnoreCase);
@@ -372,13 +374,60 @@ public sealed class IconProvider
         return WrapIcon(c, size);
     }
 
+    /// <summary>
+    /// Updates the brush of an already-built vector icon in place without re-parsing SVG geometry
+    /// or recreating WPF Visual Tree nodes.
+    /// </summary>
+    public static void RecolorIcon(FrameworkElement? element, SolidColorBrush newBrush)
+    {
+        if (element is TextBlock tb)
+        {
+            tb.Foreground = newBrush;
+            return;
+        }
+
+        if (element is not Viewbox { Child: Canvas canvas })
+        {
+            return;
+        }
+
+        foreach (UIElement child in canvas.Children)
+        {
+            if (child is Shape shape)
+            {
+                if (shape.Stroke != null && shape.Stroke != System.Windows.Media.Brushes.Transparent)
+                {
+                    shape.Stroke = newBrush;
+                }
+
+                if (shape.Fill != null && shape.Fill != System.Windows.Media.Brushes.Transparent)
+                {
+                    shape.Fill = newBrush;
+                }
+            }
+        }
+    }
+
     // --- Geometry primitives ---
 
     private static Canvas NewCanvas() => new() { Width = 24, Height = 24 };
 
+    private static Geometry GetCachedGeometry(string data)
+    {
+        return ParsedGeometryCache.GetOrAdd(data, static d =>
+        {
+            var g = Geometry.Parse(d);
+            if (g.CanFreeze)
+            {
+                g.Freeze();
+            }
+            return g;
+        });
+    }
+
     private static Path StrokePath(string data, SolidColorBrush brush) => new()
     {
-        Data = Geometry.Parse(data),
+        Data = GetCachedGeometry(data),
         Stroke = brush,
         StrokeThickness = MasterStroke,
         StrokeStartLineCap = PenLineCap.Round,

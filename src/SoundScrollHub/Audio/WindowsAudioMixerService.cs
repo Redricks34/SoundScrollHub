@@ -139,6 +139,24 @@ public sealed class WindowsAudioMixerService
             }
         });
 
+        var seenPids = new HashSet<uint>();
+        foreach (var entry in grouped.Values)
+        {
+            foreach (var p in entry.ProcessIds)
+            {
+                seenPids.Add(p);
+            }
+        }
+
+        // Prune dead PIDs so recycled Windows process IDs never map to stale app names/icons.
+        foreach (var cachedPid in _processCache.Keys)
+        {
+            if (!seenPids.Contains(cachedPid))
+            {
+                _processCache.TryRemove(cachedPid, out _);
+            }
+        }
+
         return grouped.Values
             .OrderBy(a => a.IsSystemSounds ? 1 : 0)
             .ThenByDescending(a => a.IsActive)

@@ -23,12 +23,19 @@ public partial class InputSettingsWindow : Window
     private KeyboardControlBindings _bindings;
     private RecordingSlot _recordingSlot = RecordingSlot.None;
 
-    private static readonly SolidColorBrush AccentBrush = new(System.Windows.Media.Color.FromRgb(0xE5, 0x95, 0x00));
-    private static readonly SolidColorBrush HairlineBrush = new(System.Windows.Media.Color.FromArgb(0x1F, 0xED, 0xED, 0xED));
-    private static readonly SolidColorBrush CardNormalBrush = new(System.Windows.Media.Color.FromRgb(0x19, 0x19, 0x1B));
-    private static readonly SolidColorBrush CardSelectedBrush = new(System.Windows.Media.Color.FromRgb(0x23, 0x23, 0x25));
-    private static readonly SolidColorBrush KeycapNormalBrush = new(System.Windows.Media.Color.FromRgb(0x23, 0x23, 0x25));
-    private static readonly SolidColorBrush KeycapRecordingBg = new(System.Windows.Media.Color.FromArgb(0x28, 0xE5, 0x95, 0x00));
+    private static readonly SolidColorBrush AccentBrush = FreezeBrush(0xFF, 0xE5, 0x95, 0x00);
+    private static readonly SolidColorBrush HairlineBrush = FreezeBrush(0x1F, 0xED, 0xED, 0xED);
+    private static readonly SolidColorBrush CardNormalBrush = FreezeBrush(0xFF, 0x19, 0x19, 0x1B);
+    private static readonly SolidColorBrush CardSelectedBrush = FreezeBrush(0xFF, 0x23, 0x23, 0x25);
+    private static readonly SolidColorBrush KeycapNormalBrush = FreezeBrush(0xFF, 0x23, 0x23, 0x25);
+    private static readonly SolidColorBrush KeycapRecordingBg = FreezeBrush(0x28, 0xE5, 0x95, 0x00);
+
+    private static SolidColorBrush FreezeBrush(byte a, byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(a, r, g, b));
+        brush.Freeze();
+        return brush;
+    }
 
     public InputControlMode SelectedMode => _selectedMode;
     public bool SelectedMouseControlEnabled => MouseControlCheckBox.IsChecked == true;

@@ -39,12 +39,48 @@ public sealed class GlobalKnobHook : IDisposable
     private bool _swallowedRight;
     private bool _disposed;
 
+    private bool _isSuspended;
+    private InputControlMode _controlMode = InputControlMode.Encoder;
+
     /// <summary>
     /// Temporarily suspends interception (e.g. while recording new key bindings in InputSettingsWindow).
     /// </summary>
-    public bool IsSuspended { get; set; }
+    public bool IsSuspended
+    {
+        get => _isSuspended;
+        set
+        {
+            _isSuspended = value;
+            if (value)
+            {
+                ResetState();
+            }
+        }
+    }
 
-    public InputControlMode ControlMode { get; set; } = InputControlMode.Encoder;
+    public InputControlMode ControlMode
+    {
+        get => _controlMode;
+        set
+        {
+            if (_controlMode != value)
+            {
+                _controlMode = value;
+                ResetState();
+            }
+        }
+    }
+
+    public void ResetState()
+    {
+        _isMuteDown = false;
+        _swallowedVolumeUp = false;
+        _swallowedVolumeDown = false;
+        _isOpenHotkeyDown = false;
+        _isConfirmKeyDown = false;
+        _swallowedLeft = false;
+        _swallowedRight = false;
+    }
 
     public KeyboardControlBindings KeyboardBindings { get; set; } = new();
 

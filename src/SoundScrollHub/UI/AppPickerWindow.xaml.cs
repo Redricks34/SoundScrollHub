@@ -41,7 +41,7 @@ public partial class AppPickerWindow : Window
         StatusOverlayText.Text = "Поиск приложений…";
         StatusOverlayText.Visibility = Visibility.Visible;
 
-        var discovered = await Task.Run(AppLauncherService.ScanInstalledApps);
+        var discovered = await Task.Run(() => AppLauncherService.ScanInstalledApps());
         _allApps = discovered;
         ApplyFilter();
     }
