@@ -29,10 +29,10 @@ public sealed class LauncherAppEntry
 public sealed class AppSettings
 {
     public static string[] CreateDefaultMainMenuSlots() =>
-        new[] { "mixer", "apps", "", "", "exit", "", "", "settings" };
+        new[] { "mixer", "apps", "folder", "", "exit", "", "", "settings" };
 
     public static List<string> CreateDefaultSettingsSlots() =>
-        new() { "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config", "", "", "" };
+        new() { "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config", "folder_config", "", "" };
 
     public MenuPositionMode PositionMode { get; set; } = MenuPositionMode.FollowCursor;
     public double PinnedCenterX { get; set; }
@@ -49,6 +49,7 @@ public sealed class AppSettings
     public List<string> SettingsSlots { get; set; } = CreateDefaultSettingsSlots();
     public List<LauncherAppEntry> LauncherApps { get; set; } = new();
     public List<string> LauncherAppSlots { get; set; } = new();
+    public string QuickFolderPath { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -144,20 +145,25 @@ public sealed class SettingsService
             }
         }
 
-        // Ensure "apps" exists on MainMenuSlots if upgrading from an older config with empty slots
-        if (!settings.MainMenuSlots.Any(s => string.Equals(s, "apps", StringComparison.OrdinalIgnoreCase)))
+        // Ensure "apps" and "folder" exist on MainMenuSlots if upgrading from an older config with empty slots
+        foreach (var mainReq in new[] { "apps", "folder" })
         {
-            var emptySlot = Array.FindIndex(settings.MainMenuSlots, string.IsNullOrEmpty);
-            if (emptySlot >= 0)
+            if (!settings.MainMenuSlots.Any(s => string.Equals(s, mainReq, StringComparison.OrdinalIgnoreCase)))
             {
-                settings.MainMenuSlots[emptySlot] = "apps";
+                var emptySlot = Array.FindIndex(settings.MainMenuSlots, string.IsNullOrEmpty);
+                if (emptySlot >= 0)
+                {
+                    settings.MainMenuSlots[emptySlot] = mainReq;
+                }
             }
         }
+
+        settings.QuickFolderPath = (settings.QuickFolderPath ?? string.Empty).Trim();
 
         // Normalize SettingsSlots (ensure all built-in settings exist and length is a multiple of 6)
         var requiredSettings = new[]
         {
-            "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config"
+            "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config", "folder_config"
         };
         settings.SettingsSlots ??= AppSettings.CreateDefaultSettingsSlots();
         for (var i = 0; i < settings.SettingsSlots.Count; i++)
