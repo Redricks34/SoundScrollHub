@@ -9,7 +9,7 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <AssemblyName>SoundScrollHub</AssemblyName>
     <RootNamespace>SoundScrollHub</RootNamespace>
-    <Version>0.1.8</Version>
+    <Version>0.1.9</Version>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
 
