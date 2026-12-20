@@ -272,8 +272,10 @@ public sealed class IconProvider
     private static Viewbox CreateTriggerIcon(SolidColorBrush brush, double size)
     {
         var c = NewCanvas();
-        c.Children.Add(StrokePath("M 12,4 L 12,14 M 8.5,10.5 L 12,14 L 15.5,10.5", brush));
-        c.Children.Add(StrokePath("M 5,19 L 19,19", brush));
+        // Tactile push-button dome with 3 click rays (clearly distinct from download/update arrow)
+        c.Children.Add(StrokePath("M 4.5,19 L 19.5,19", brush));
+        c.Children.Add(StrokePath("M 7.5,19 L 7.5,14.5 A 4.5,4.5 0 0 1 16.5,14.5 L 16.5,19", brush));
+        c.Children.Add(StrokePath("M 12,4.5 L 12,7 M 6.2,6.8 L 8,8.6 M 17.8,6.8 L 16,8.6", brush));
         return WrapIcon(c, size);
     }
 
@@ -320,10 +322,12 @@ public sealed class IconProvider
     private static Viewbox CreateLayoutIcon(SolidColorBrush brush, double size)
     {
         var c = NewCanvas();
-        c.Children.Add(StrokeRect(4.5, 4.5, 5.5, 5.5, 1.4, brush));
-        c.Children.Add(StrokeRect(4.5, 14.0, 5.5, 5.5, 1.4, brush));
-        c.Children.Add(StrokeRect(14.0, 14.0, 5.5, 5.5, 1.4, brush));
-        c.Children.Add(StrokeRect(14.3, 4.8, 4.8, 4.8, 1.1, brush, rotateDeg: 45.0));
+        // 4-way move/drag arrows (clearly distinct from the 2x2 Apps grid)
+        c.Children.Add(StrokePath("M 12,3.5 L 12,20.5 M 3.5,12 L 20.5,12", brush));
+        c.Children.Add(StrokePath("M 9,6.5 L 12,3.5 L 15,6.5", brush));
+        c.Children.Add(StrokePath("M 9,17.5 L 12,20.5 L 15,17.5", brush));
+        c.Children.Add(StrokePath("M 6.5,9 L 3.5,12 L 6.5,15", brush));
+        c.Children.Add(StrokePath("M 17.5,9 L 20.5,12 L 17.5,15", brush));
         return WrapIcon(c, size);
     }
 
