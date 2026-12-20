@@ -15,6 +15,14 @@ public sealed class IconProvider
     private const double MasterStroke = 1.75;
     private static readonly ConcurrentDictionary<string, Geometry> ParsedGeometryCache = new(StringComparer.Ordinal);
 
+    public static readonly string[] BuiltInIconNames =
+    {
+        "mixer", "exit", "settings", "pin", "cursor", "check", "cross",
+        "power", "shield", "step", "theme", "animation", "appear", "popout",
+        "trigger", "tap1", "tap2", "hold", "update", "autoupdate", "layout",
+        "home", "apps", "folder", "input", "add", "trash", "replace", "back"
+    };
+
     private readonly ThemeManager _theme;
     private readonly Dictionary<string, ImageSource?> _customIconCache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -51,6 +59,15 @@ public sealed class IconProvider
             return img;
         }
 
+        return CreateBuiltInVectorIcon(iconName, vectorBrush, size, _theme.UiFont);
+    }
+
+    public static FrameworkElement CreateBuiltInVectorIcon(
+        string iconName,
+        SolidColorBrush vectorBrush,
+        double size,
+        System.Windows.Media.FontFamily? fallbackFont = null)
+    {
         return iconName.ToLowerInvariant() switch
         {
             "mixer" => CreateSpeakerIcon(vectorBrush, size),
@@ -82,7 +99,7 @@ public sealed class IconProvider
             "trash" => CreateTrashIcon(vectorBrush, size),
             "replace" => CreateReplaceIcon(vectorBrush, size),
             "back" => CreateBackIcon(vectorBrush, size),
-            _ => CreateFallbackText(iconName, vectorBrush, size)
+            _ => CreateFallbackText(iconName, vectorBrush, size, fallbackFont)
         };
     }
 
@@ -99,13 +116,17 @@ public sealed class IconProvider
         return loaded;
     }
 
-    private FrameworkElement CreateFallbackText(string text, SolidColorBrush brush, double size)
+    private static FrameworkElement CreateFallbackText(
+        string text,
+        SolidColorBrush brush,
+        double size,
+        System.Windows.Media.FontFamily? font = null)
     {
         return new TextBlock
         {
             Text = text,
             Foreground = brush,
-            FontFamily = _theme.UiFont,
+            FontFamily = font ?? new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"),
             FontSize = Math.Max(11, size * 0.6),
             FontWeight = FontWeights.Medium,
             TextAlignment = TextAlignment.Center,

@@ -231,9 +231,19 @@ public sealed class ThemeManager
         Directory.CreateDirectory(Path.Combine(targetDir, "icons"));
         Directory.CreateDirectory(Path.Combine(targetDir, "petals"));
 
+        var defaultConfig = new ThemeConfig();
         var themeJsonPath = Path.Combine(targetDir, "theme.json");
-        var defaultJson = JsonSerializer.Serialize(new ThemeConfig(), JsonOptions);
+        var defaultJson = JsonSerializer.Serialize(defaultConfig, JsonOptions);
         File.WriteAllText(themeJsonPath, defaultJson);
+
+        try
+        {
+            ThemeTemplateExporter.ExportTemplateAssets(targetDir, defaultConfig);
+        }
+        catch
+        {
+            // Keep theme.json and folders intact even if rendering fails in a headless environment.
+        }
 
         return targetDir;
     }
