@@ -69,7 +69,7 @@ public sealed class QuickFolderEntry
 public sealed class AppSettings
 {
     public static string[] CreateDefaultMainMenuSlots() =>
-        new[] { "mixer", "apps", "folder", "media", "exit", "", "", "settings" };
+        new[] { "mixer", "apps", "folder", "", "exit", "", "media", "settings" };
 
     public static List<string> CreateDefaultSettingsSlots() =>
         new() { "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config", "folder_config", "input", "" };
@@ -192,14 +192,27 @@ public sealed class SettingsService
         }
 
         // Ensure "apps", "folder", and "media" exist on MainMenuSlots if upgrading from an older config with empty slots
-        foreach (var mainReq in new[] { "apps", "folder", "media" })
+        var preferredMainSlots = new (string Id, int PreferredIndex)[]
+        {
+            ("apps", 1),
+            ("folder", 2),
+            ("media", 6)
+        };
+        foreach (var (mainReq, preferredIdx) in preferredMainSlots)
         {
             if (!settings.MainMenuSlots.Any(s => string.Equals(s, mainReq, StringComparison.OrdinalIgnoreCase)))
             {
-                var emptySlot = Array.FindIndex(settings.MainMenuSlots, string.IsNullOrEmpty);
-                if (emptySlot >= 0)
+                if (preferredIdx >= 0 && preferredIdx < 8 && string.IsNullOrEmpty(settings.MainMenuSlots[preferredIdx]))
                 {
-                    settings.MainMenuSlots[emptySlot] = mainReq;
+                    settings.MainMenuSlots[preferredIdx] = mainReq;
+                }
+                else
+                {
+                    var emptySlot = Array.FindIndex(settings.MainMenuSlots, string.IsNullOrEmpty);
+                    if (emptySlot >= 0)
+                    {
+                        settings.MainMenuSlots[emptySlot] = mainReq;
+                    }
                 }
             }
         }
