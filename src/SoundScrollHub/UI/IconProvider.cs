@@ -20,7 +20,8 @@ public sealed class IconProvider
         "mixer", "exit", "settings", "pin", "cursor", "check", "cross",
         "power", "shield", "step", "theme", "animation", "appear", "popout",
         "trigger", "tap1", "tap2", "hold", "update", "autoupdate", "layout",
-        "home", "apps", "folder", "input", "add", "trash", "replace", "back"
+        "home", "apps", "folder", "media", "play", "pause", "prev", "next", "seek",
+        "input", "add", "trash", "replace", "back"
     };
 
     private readonly ThemeManager _theme;
@@ -94,6 +95,12 @@ public sealed class IconProvider
             "home" => CreateHomeIcon(vectorBrush, size),
             "apps" => CreateAppsIcon(vectorBrush, size),
             "folder" => CreateFolderIcon(vectorBrush, size),
+            "media" => CreateMediaIcon(vectorBrush, size),
+            "play" => CreatePlayIcon(vectorBrush, size),
+            "pause" => CreatePauseIcon(vectorBrush, size),
+            "prev" => CreatePrevTrackIcon(vectorBrush, size),
+            "next" => CreateNextTrackIcon(vectorBrush, size),
+            "seek" => CreateSeekIcon(vectorBrush, size),
             "input" => CreateInputIcon(vectorBrush, size),
             "add" => CreateAddIcon(vectorBrush, size),
             "trash" => CreateTrashIcon(vectorBrush, size),
@@ -356,6 +363,55 @@ public sealed class IconProvider
             "M 3.5,7 A 1.5,1.5 0 0 1 5,5.5 L 9.5,5.5 L 11.5,8 L 19,8 A 1.5,1.5 0 0 1 20.5,9.5 " +
             "L 20.5,17.5 A 1.5,1.5 0 0 1 19,19 L 5,19 A 1.5,1.5 0 0 1 3.5,17.5 Z",
             brush));
+        return WrapIcon(c, size);
+    }
+
+    private static Viewbox CreateMediaIcon(SolidColorBrush brush, double size)
+    {
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 9,17.2 L 9,6 L 19,4.5 L 19,15.2", brush));
+        c.Children.Add(StrokeCircle(6.8, 17.2, 2.2, brush));
+        c.Children.Add(StrokeCircle(16.8, 15.2, 2.2, brush));
+        return WrapIcon(c, size);
+    }
+
+    private static Viewbox CreatePlayIcon(SolidColorBrush brush, double size)
+    {
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 7.5,5 L 18.5,12 L 7.5,19 Z", brush));
+        return WrapIcon(c, size);
+    }
+
+    private static Viewbox CreatePauseIcon(SolidColorBrush brush, double size)
+    {
+        var c = NewCanvas();
+        c.Children.Add(StrokeRect(6.0, 5.5, 4.0, 13.0, 1.2, brush));
+        c.Children.Add(StrokeRect(14.0, 5.5, 4.0, 13.0, 1.2, brush));
+        return WrapIcon(c, size);
+    }
+
+    private static Viewbox CreatePrevTrackIcon(SolidColorBrush brush, double size)
+    {
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 6,6 L 6,18", brush));
+        c.Children.Add(StrokePath("M 18,6 L 9.5,12 L 18,18 Z", brush));
+        return WrapIcon(c, size);
+    }
+
+    private static Viewbox CreateNextTrackIcon(SolidColorBrush brush, double size)
+    {
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 6,6 L 14.5,12 L 6,18 Z", brush));
+        c.Children.Add(StrokePath("M 18,6 L 18,18", brush));
+        return WrapIcon(c, size);
+    }
+
+    private static Viewbox CreateSeekIcon(SolidColorBrush brush, double size)
+    {
+        var c = NewCanvas();
+        c.Children.Add(StrokePath("M 12,4 A 8,8 0 1 1 5.6,7.2", brush));
+        c.Children.Add(StrokePath("M 5.2,4.2 L 5.4,7.6 L 8.8,7.4", brush));
+        c.Children.Add(StrokePath("M 12,8.5 L 12,12 L 14.8,13.6", brush));
         return WrapIcon(c, size);
     }
 

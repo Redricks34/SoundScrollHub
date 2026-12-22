@@ -69,7 +69,7 @@ public sealed class QuickFolderEntry
 public sealed class AppSettings
 {
     public static string[] CreateDefaultMainMenuSlots() =>
-        new[] { "mixer", "apps", "folder", "", "exit", "", "", "settings" };
+        new[] { "mixer", "apps", "folder", "media", "exit", "", "", "settings" };
 
     public static List<string> CreateDefaultSettingsSlots() =>
         new() { "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config", "folder_config", "input", "" };
@@ -191,8 +191,8 @@ public sealed class SettingsService
             }
         }
 
-        // Ensure "apps" and "folder" exist on MainMenuSlots if upgrading from an older config with empty slots
-        foreach (var mainReq in new[] { "apps", "folder" })
+        // Ensure "apps", "folder", and "media" exist on MainMenuSlots if upgrading from an older config with empty slots
+        foreach (var mainReq in new[] { "apps", "folder", "media" })
         {
             if (!settings.MainMenuSlots.Any(s => string.Equals(s, mainReq, StringComparison.OrdinalIgnoreCase)))
             {

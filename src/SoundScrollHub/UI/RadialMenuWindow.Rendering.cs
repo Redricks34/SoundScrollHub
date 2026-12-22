@@ -26,6 +26,8 @@ public partial class RadialMenuWindow
         _dialArcPath = null;
         _dialFullRing = null;
         _dialValueBlock = null;
+        _mediaCenterProgressArc = null;
+        _mediaCenterScrim = null;
         MenuCanvas.Children.Clear();
         _petalSlots = new PetalVisualSlot?[PetalCount];
         _centerContainer = null;
@@ -141,6 +143,15 @@ public partial class RadialMenuWindow
                 BuildFolderEntrySettings();
                 UpdatePetalSelectionVisuals(animate: animateSelection);
                 break;
+
+            case MenuViewMode.MediaPlayer:
+                BuildMediaPlayer();
+                UpdatePetalSelectionVisuals(animate: animateSelection);
+                break;
+
+            case MenuViewMode.MediaSeekAdjust:
+                RenderMediaSeekDial();
+                break;
         }
     }
 
@@ -228,6 +239,10 @@ public partial class RadialMenuWindow
         }
 
         UpdateCenterText();
+        if (_mode == MenuViewMode.MediaPlayer)
+        {
+            UpdateMediaCenterProgressArc();
+        }
     }
 
     private (SolidColorBrush Fill, SolidColorBrush Stroke, SolidColorBrush Foreground, double Thickness)
@@ -359,6 +374,7 @@ public partial class RadialMenuWindow
                     "mixer" => ("Микшер", null),
                     "apps" => ("Приложения", _settingsService.Current.LauncherApps.Count > 0 ? $"{_settingsService.Current.LauncherApps.Count}" : null),
                     "folder" => ("Папки", _settingsService.Current.QuickFolders.Count > 0 ? $"{_settingsService.Current.QuickFolders.Count}" : null),
+                    "media" => ("Плеер", _mediaSnapshot.HasSession ? (_mediaSnapshot.IsPlaying ? "играет" : "пауза") : null),
                     "exit" => ("Закрыть", null),
                     "settings" => ("Настройки", null),
                     _ => (string.Empty, null)
@@ -699,6 +715,35 @@ public partial class RadialMenuWindow
                 };
             }
 
+            case MenuViewMode.MediaPlayer:
+            {
+                if (!_mediaSnapshot.HasSession)
+                {
+                    return _selectedIndex == BackPetalIndex
+                        ? ("Назад", null)
+                        : ("Нет трека", "открой плеер");
+                }
+
+                var trackTitle = !string.IsNullOrWhiteSpace(_mediaSnapshot.Title)
+                    ? Truncate(_mediaSnapshot.Title, 14)
+                    : _mediaSnapshot.SourceDisplayName;
+                var trackSub = !string.IsNullOrWhiteSpace(_mediaSnapshot.Artist)
+                    ? Truncate(_mediaSnapshot.Artist, 13)
+                    : _mediaSnapshot.SourceDisplayName;
+
+                return _selectedIndex switch
+                {
+                    0 => (_mediaSnapshot.IsPlaying ? "Пауза" : "Играть", trackTitle),
+                    1 => ("Следующий", trackTitle),
+                    2 => ("Громкость", _mediaSnapshot.SourceDisplayName),
+                    3 when _mediaSnapshot.Duration > TimeSpan.Zero => ("Перемотка", FormatDuration(_mediaSnapshot.GetLivePosition())),
+                    4 when _mediaSnapshot.SessionCount > 1 => ("Плеер", _mediaSnapshot.SourceDisplayName),
+                    BackPetalIndex => ("Назад", null),
+                    7 => ("Предыдущий", trackTitle),
+                    _ => (trackTitle, trackSub)
+                };
+            }
+
             case MenuViewMode.PositionSettings:
             {
                 var isPinned = _settingsService.Current.PositionMode == MenuPositionMode.Pinned;
@@ -867,6 +912,10 @@ public partial class RadialMenuWindow
                 {
                     AttachIconSlot(container, center, "folder", 22.0, registerStyle);
                 }
+                else if (action == "media")
+                {
+                    AttachIconSlot(container, center, "media", 22.0, registerStyle);
+                }
                 else if (action == "exit")
                 {
                     AttachIconSlot(container, center, "exit", 22.0, registerStyle);
@@ -990,6 +1039,8 @@ public partial class RadialMenuWindow
             Canvas.SetTop(centerCircle, Center - centerR);
             _centerContainer.Children.Add(centerCircle);
         }
+
+        AttachMediaCoverArtToCenter(centerR, diameter);
 
         var centerGrid = new Grid
         {

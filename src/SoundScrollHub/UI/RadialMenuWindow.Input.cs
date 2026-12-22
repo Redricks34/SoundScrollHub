@@ -36,6 +36,12 @@ public partial class RadialMenuWindow
             return;
         }
 
+        if (_mode == MenuViewMode.MediaSeekAdjust)
+        {
+            AdjustMediaSeek(delta);
+            return;
+        }
+
         if (_mode == MenuViewMode.LayoutEditor)
         {
             var totalPages = GetEditorPageCount();
@@ -156,6 +162,10 @@ public partial class RadialMenuWindow
                         EnterFoldersLauncherMode();
                         break;
 
+                    case "media":
+                        EnterMediaPlayerMode();
+                        break;
+
                     case "settings":
                         EnterSettingsMenu();
                         break;
@@ -243,6 +253,14 @@ public partial class RadialMenuWindow
             case MenuViewMode.FolderEntrySettings:
                 HandleFolderEntrySettingsConfirm();
                 break;
+
+            case MenuViewMode.MediaPlayer:
+                HandleMediaPlayerConfirm();
+                break;
+
+            case MenuViewMode.MediaSeekAdjust:
+                EnterMediaPlayerMode(focusPetalIndex: 3);
+                break;
         }
     }
 
@@ -329,6 +347,19 @@ public partial class RadialMenuWindow
                     _mode = MenuViewMode.MainMenu;
                     _selectedIndex = FindMainMenuSlotIndex("folder");
                 });
+                break;
+
+            case MenuViewMode.MediaPlayer:
+                StopMediaTickTimer();
+                TransitionToView(() =>
+                {
+                    _mode = MenuViewMode.MainMenu;
+                    _selectedIndex = FindMainMenuSlotIndex("media");
+                });
+                break;
+
+            case MenuViewMode.MediaSeekAdjust:
+                EnterMediaPlayerMode(focusPetalIndex: 3);
                 break;
 
             case MenuViewMode.SettingsMenu:
@@ -558,7 +589,7 @@ public partial class RadialMenuWindow
                 return;
             }
 
-            if (_mode is MenuViewMode.AppVolumeAdjust or MenuViewMode.VolumeStepAdjust)
+            if (_mode is MenuViewMode.AppVolumeAdjust or MenuViewMode.VolumeStepAdjust or MenuViewMode.MediaSeekAdjust)
             {
                 HandleConfirmPress();
                 return;
@@ -630,7 +661,7 @@ public partial class RadialMenuWindow
                 return;
             }
 
-            if (_mode is MenuViewMode.AppVolumeAdjust or MenuViewMode.VolumeStepAdjust ||
+            if (_mode is MenuViewMode.AppVolumeAdjust or MenuViewMode.VolumeStepAdjust or MenuViewMode.MediaSeekAdjust ||
                 (_mode == MenuViewMode.PinPositionPicker && _isPlacingPinned))
             {
                 return;
@@ -732,7 +763,7 @@ public partial class RadialMenuWindow
             return;
         }
 
-        if (_mode is MenuViewMode.AppVolumeAdjust or MenuViewMode.VolumeStepAdjust)
+        if (_mode is MenuViewMode.AppVolumeAdjust or MenuViewMode.VolumeStepAdjust or MenuViewMode.MediaSeekAdjust)
         {
             HandleRotate(e.Delta > 0 ? 1 : -1);
             return;

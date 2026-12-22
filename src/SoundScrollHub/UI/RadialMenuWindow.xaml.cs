@@ -8,6 +8,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using SoundScrollHub.Audio;
 using SoundScrollHub.Launch;
+using SoundScrollHub.Media;
 using SoundScrollHub.Native;
 using SoundScrollHub.Settings;
 using SoundScrollHub.Updates;
@@ -37,7 +38,9 @@ public partial class RadialMenuWindow : Window
         AppEntrySettings,
         FoldersLauncher,
         FoldersConfigMenu,
-        FolderEntrySettings
+        FolderEntrySettings,
+        MediaPlayer,
+        MediaSeekAdjust
     }
 
     private enum EditableMenuTarget
@@ -122,9 +125,11 @@ public partial class RadialMenuWindow : Window
     private readonly UpdateService _updateService;
     private readonly Action _requestAppShutdown;
     private readonly WindowsAudioMixerService _mixerService = new();
+    private readonly MediaControllerService _mediaService = new();
     private readonly AutostartService _autostartService = new();
     private readonly DispatcherTimer _backConfirmTimer;
     private readonly DispatcherTimer _pinFollowTimer;
+    private readonly DispatcherTimer _mediaTickTimer;
     private bool _isUpdatingAutostart;
 
     private MenuViewMode _mode = MenuViewMode.MainMenu;
@@ -178,6 +183,15 @@ public partial class RadialMenuWindow : Window
     private int _foldersLauncherPage;
     private int _foldersConfigPage;
     private string? _editingFolderId;
+
+    // Media player state (Windows GSMTC)
+    private MediaSessionSnapshot _mediaSnapshot = new();
+    private bool _returnToMediaAfterVolumeDial;
+    private TimeSpan _mediaSeekPreviewPos;
+    private DateTime _lastUserSeekUtc = DateTime.MinValue;
+    private int _mediaTickCounter;
+    private Path? _mediaCenterProgressArc;
+    private Ellipse? _mediaCenterScrim;
 
     // In-wheel Layout Editor state (mouse unlocked while editing)
     private EditableMenuTarget _editorTarget = EditableMenuTarget.MainMenu;
@@ -263,6 +277,9 @@ public partial class RadialMenuWindow : Window
         _pinFollowTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
         _pinFollowTimer.Tick += (_, _) => UpdatePinnedPreviewPosition();
 
+        _mediaTickTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _mediaTickTimer.Tick += (_, _) => OnMediaTick();
+
         RenderCurrentView();
     }
 
@@ -300,8 +317,11 @@ public partial class RadialMenuWindow : Window
         _isSwitchingMenu = false;
         _transitionGeneration++;
         StopPinFollowTimer();
+        StopMediaTickTimer();
         DisarmBackConfirmation();
         SyncMouseInteractiveState();
+
+        RefreshMediaSnapshotAsync(rerenderOnChange: false);
 
         MenuCanvas.BeginAnimation(OpacityProperty, null);
         MenuCanvas.Opacity = 1.0;
@@ -316,8 +336,9 @@ public partial class RadialMenuWindow : Window
     public void CloseMenu()
     {
         StopPinFollowTimer();
+        StopMediaTickTimer();
         DisarmBackConfirmation();
-        SyncMouseInteractiveState();
+        SetMouseInteractive(false);
         _isSwitchingMenu = false;
 
         if (!IsVisible || _isClosing)

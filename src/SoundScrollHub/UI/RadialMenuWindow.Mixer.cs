@@ -35,6 +35,14 @@ public partial class RadialMenuWindow
 
     private void ReturnToMixerAppsFromDial()
     {
+        if (_returnToMediaAfterVolumeDial)
+        {
+            _returnToMediaAfterVolumeDial = false;
+            _activeApp = null;
+            EnterMediaPlayerMode(focusPetalIndex: 2);
+            return;
+        }
+
         var previousKey = _activeApp?.Key;
         TransitionToView(() =>
         {
