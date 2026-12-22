@@ -67,7 +67,7 @@ public sealed class MediaControllerService
 {
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
-    private GlobalSystemMediaTransportControlsSession? _selectedSession;
+    private string? _userPinnedSessionId;
 
     // Cache decoded thumbnail by (sourceAppId, title, artist) so we don't re-read streams on every timeline tick.
     private string _cachedThumbKey = string.Empty;
@@ -113,48 +113,52 @@ public sealed class MediaControllerService
         sessionCount = sessions?.Count ?? 0;
         if (sessionCount == 0 || sessions == null)
         {
-            _selectedSession = null;
+            _userPinnedSessionId = null;
             return null;
         }
 
-        // Keep user-cycled session if it is still alive in the session list.
-        if (_selectedSession != null)
+        // 1. If the user explicitly cycled to a specific player via "Switch player", honor it while alive.
+        if (!string.IsNullOrWhiteSpace(_userPinnedSessionId))
         {
-            var match = sessions.FirstOrDefault(s =>
-                string.Equals(s.SourceAppUserModelId, _selectedSession.SourceAppUserModelId, StringComparison.OrdinalIgnoreCase));
-            if (match != null)
+            var pinned = sessions.FirstOrDefault(s =>
+                string.Equals(s.SourceAppUserModelId, _userPinnedSessionId, StringComparison.OrdinalIgnoreCase));
+            if (pinned != null)
             {
-                _selectedSession = match;
-                return match;
+                return pinned;
             }
+            _userPinnedSessionId = null;
         }
 
-        // Otherwise prefer Windows current session, then any currently playing session, then first session.
+        // 2. Always prefer a currently PLAYING session (preferring Windows' current session if it is playing).
         var current = manager.GetCurrentSession();
-        if (current != null)
+        if (current != null && IsSessionPlaying(current))
         {
-            _selectedSession = current;
             return current;
         }
 
         foreach (var s in sessions)
         {
-            try
+            if (IsSessionPlaying(s))
             {
-                if (s.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
-                {
-                    _selectedSession = s;
-                    return s;
-                }
-            }
-            catch
-            {
-                // Ignore transient session errors.
+                return s;
             }
         }
 
-        _selectedSession = sessions[0];
-        return _selectedSession;
+        // 3. Otherwise fall back to Windows' current session (last interacted), then first available.
+        return current ?? sessions[0];
+    }
+
+    private static bool IsSessionPlaying(GlobalSystemMediaTransportControlsSession session)
+    {
+        try
+        {
+            return session.GetPlaybackInfo()?.PlaybackStatus ==
+                   GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public async Task<MediaSessionSnapshot> GetSnapshotAsync()
@@ -300,12 +304,13 @@ public sealed class MediaControllerService
         var sessions = manager.GetSessions();
         if (sessions == null || sessions.Count <= 1) return;
 
+        var active = ResolveActiveSession(manager, out _);
         var currentIdx = -1;
-        if (_selectedSession != null)
+        if (active != null)
         {
             for (var i = 0; i < sessions.Count; i++)
             {
-                if (string.Equals(sessions[i].SourceAppUserModelId, _selectedSession.SourceAppUserModelId, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(sessions[i].SourceAppUserModelId, active.SourceAppUserModelId, StringComparison.OrdinalIgnoreCase))
                 {
                     currentIdx = i;
                     break;
@@ -313,7 +318,8 @@ public sealed class MediaControllerService
             }
         }
 
-        _selectedSession = sessions[(currentIdx + 1) % sessions.Count];
+        var nextSession = sessions[(currentIdx + 1) % sessions.Count];
+        _userPinnedSessionId = nextSession.SourceAppUserModelId;
         _cachedThumbKey = string.Empty;
         _cachedThumbnail = null;
     }
@@ -418,9 +424,12 @@ public sealed class MediaControllerService
 
         if (cleaned.Contains("spotify", StringComparison.OrdinalIgnoreCase)) return "Spotify";
         if (cleaned.Contains("yandex", StringComparison.OrdinalIgnoreCase) && cleaned.Contains("music", StringComparison.OrdinalIgnoreCase)) return "Яндекс Музыка";
+        if (cleaned.Contains("yandex", StringComparison.OrdinalIgnoreCase) || cleaned.Equals("browser.exe", StringComparison.OrdinalIgnoreCase)) return "Яндекс Браузер";
         if (cleaned.Contains("chrome", StringComparison.OrdinalIgnoreCase)) return "Chrome";
         if (cleaned.Contains("msedge", StringComparison.OrdinalIgnoreCase) || cleaned.Contains("edge", StringComparison.OrdinalIgnoreCase)) return "Edge";
-        if (cleaned.Contains("firefox", StringComparison.OrdinalIgnoreCase)) return "Firefox";
+        if (cleaned.Contains("firefox", StringComparison.OrdinalIgnoreCase) || cleaned.StartsWith("308046B0AF4A39CB", StringComparison.OrdinalIgnoreCase)) return "Firefox";
+        if (cleaned.Contains("brave", StringComparison.OrdinalIgnoreCase)) return "Brave";
+        if (cleaned.Contains("vivaldi", StringComparison.OrdinalIgnoreCase)) return "Vivaldi";
         if (cleaned.Contains("opera", StringComparison.OrdinalIgnoreCase)) return "Opera";
         if (cleaned.Contains("browser", StringComparison.OrdinalIgnoreCase)) return "Браузер";
         if (cleaned.Contains("vlc", StringComparison.OrdinalIgnoreCase)) return "VLC";
@@ -446,6 +455,15 @@ public sealed class MediaControllerService
         {
             cleaned = cleaned.Substring(0, bang);
         }
+
+        if (cleaned.StartsWith("308046B0AF4A39CB", StringComparison.OrdinalIgnoreCase)) return "firefox";
+        if (cleaned.Contains("yandex", StringComparison.OrdinalIgnoreCase) && !cleaned.Contains("music", StringComparison.OrdinalIgnoreCase)) return "browser";
+        if (cleaned.Contains("chrome", StringComparison.OrdinalIgnoreCase)) return "chrome";
+        if (cleaned.Contains("msedge", StringComparison.OrdinalIgnoreCase)) return "msedge";
+        if (cleaned.Contains("opera", StringComparison.OrdinalIgnoreCase)) return "opera";
+        if (cleaned.Contains("brave", StringComparison.OrdinalIgnoreCase)) return "brave";
+        if (cleaned.Contains("vivaldi", StringComparison.OrdinalIgnoreCase)) return "vivaldi";
+        if (cleaned.Contains("spotify", StringComparison.OrdinalIgnoreCase)) return "spotify";
 
         var file = Path.GetFileNameWithoutExtension(cleaned);
         if (!string.IsNullOrWhiteSpace(file))
