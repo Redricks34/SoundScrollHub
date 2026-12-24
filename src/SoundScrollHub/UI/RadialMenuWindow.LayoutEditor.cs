@@ -40,6 +40,10 @@ public partial class RadialMenuWindow
         {
             EnterLayoutEditor(EditableMenuTarget.FoldersLauncher);
         }
+        else if (_selectedIndex == 4 && _settingsService.Current.QuickLinks.Count > 0)
+        {
+            EnterLayoutEditor(EditableMenuTarget.LinksLauncher);
+        }
     }
 
     private void EnterLayoutEditor(EditableMenuTarget target)
@@ -53,6 +57,7 @@ public partial class RadialMenuWindow
                 EditableMenuTarget.SettingsMenu => new List<string>(_settingsService.Current.SettingsSlots),
                 EditableMenuTarget.AppsLauncher => new List<string>(_settingsService.Current.LauncherAppSlots),
                 EditableMenuTarget.FoldersLauncher => new List<string>(_settingsService.Current.QuickFolderSlots),
+                EditableMenuTarget.LinksLauncher => new List<string>(_settingsService.Current.QuickLinkSlots),
                 _ => new List<string>()
             };
             _editorPage = 0;
@@ -83,6 +88,10 @@ public partial class RadialMenuWindow
         {
             _settingsService.Current.QuickFolderSlots = new List<string>(_editorDraftSlots);
         }
+        else if (_editorTarget == EditableMenuTarget.LinksLauncher)
+        {
+            _settingsService.Current.QuickLinkSlots = new List<string>(_editorDraftSlots);
+        }
 
         _settingsService.Save();
         ExitLayoutEditorToPicker();
@@ -106,6 +115,7 @@ public partial class RadialMenuWindow
             EditableMenuTarget.SettingsMenu => 1,
             EditableMenuTarget.AppsLauncher => 2,
             EditableMenuTarget.FoldersLauncher => 3,
+            EditableMenuTarget.LinksLauncher => 4,
             _ => 0
         };
         TransitionToView(() =>
@@ -187,6 +197,11 @@ public partial class RadialMenuWindow
         else if (_editorTarget == EditableMenuTarget.FoldersLauncher)
         {
             ghostVisual = _icons.GetIcon("folder", _theme.ActiveTextBrush, 18.0);
+        }
+        else if (_editorTarget == EditableMenuTarget.LinksLauncher)
+        {
+            var link = FindQuickLinkById(itemId);
+            ghostVisual = CreateQuickLinkVisual(link, _theme.ActiveTextBrush, 20.0);
         }
         else
         {
@@ -277,6 +292,7 @@ public partial class RadialMenuWindow
     {
         var hasApps = _settingsService.Current.LauncherApps.Count > 0;
         var hasFolders = _settingsService.Current.QuickFolders.Count > 0;
+        var hasLinks = _settingsService.Current.QuickLinks.Count > 0;
 
         for (var i = 0; i < PetalCount; i++)
         {
@@ -287,6 +303,7 @@ public partial class RadialMenuWindow
                 1 => "settings",
                 2 when hasApps => "apps",
                 3 when hasFolders => "folder",
+                4 when hasLinks => "links",
                 BackPetalIndex => "back",
                 _ => null
             };
@@ -357,6 +374,21 @@ public partial class RadialMenuWindow
                     {
                         var folder = FindQuickFolderById(itemId);
                         AttachFolderPetalVisual(container, center, folder?.Name ?? "Папка", registerStyle);
+                    }
+                    else if (_editorTarget == EditableMenuTarget.LinksLauncher)
+                    {
+                        var link = FindQuickLinkById(itemId);
+                        var linkIcon = WebLinkService.GetLinkIcon(link);
+                        if (linkIcon != null)
+                        {
+                            var host = new ContentControl { IsHitTestVisible = false };
+                            PlaceCenteredIn(container, host, center, 26.0, 26.0);
+                            registerStyle((_, fg) => host.Content = CreateQuickLinkVisual(link, fg, 22.0));
+                        }
+                        else
+                        {
+                            AttachIconSlot(container, center, "links", 22.0, registerStyle);
+                        }
                     }
                     else
                     {

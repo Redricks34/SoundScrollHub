@@ -39,6 +39,9 @@ public partial class RadialMenuWindow : Window
         FoldersLauncher,
         FoldersConfigMenu,
         FolderEntrySettings,
+        LinksLauncher,
+        LinksConfigMenu,
+        LinkEntrySettings,
         MediaPlayer,
         MediaSeekAdjust
     }
@@ -48,7 +51,8 @@ public partial class RadialMenuWindow : Window
         MainMenu,
         SettingsMenu,
         AppsLauncher,
-        FoldersLauncher
+        FoldersLauncher,
+        LinksLauncher
     }
 
     private enum PageScrollDirection
@@ -96,6 +100,7 @@ public partial class RadialMenuWindow : Window
             ["layout"] = new("layout", "layout", "Раскладка"),
             ["apps_config"] = new("apps_config", "apps", "Приложения"),
             ["folder_config"] = new("folder_config", "folder", "Папки"),
+            ["links_config"] = new("links_config", "links", "Ссылки"),
             ["input"] = new("input", "input", "Управление")
         };
 
@@ -183,6 +188,11 @@ public partial class RadialMenuWindow : Window
     private int _foldersLauncherPage;
     private int _foldersConfigPage;
     private string? _editingFolderId;
+
+    // Quick links launcher & config state
+    private int _linksLauncherPage;
+    private int _linksConfigPage;
+    private string? _editingLinkId;
 
     // Media player state (Windows GSMTC)
     private MediaSessionSnapshot _mediaSnapshot = new();

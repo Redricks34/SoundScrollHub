@@ -144,6 +144,21 @@ public partial class RadialMenuWindow
                 UpdatePetalSelectionVisuals(animate: animateSelection);
                 break;
 
+            case MenuViewMode.LinksLauncher:
+                BuildLinksLauncher();
+                UpdatePetalSelectionVisuals(animate: animateSelection);
+                break;
+
+            case MenuViewMode.LinksConfigMenu:
+                BuildLinksConfigMenu();
+                UpdatePetalSelectionVisuals(animate: animateSelection);
+                break;
+
+            case MenuViewMode.LinkEntrySettings:
+                BuildLinkEntrySettings();
+                UpdatePetalSelectionVisuals(animate: animateSelection);
+                break;
+
             case MenuViewMode.MediaPlayer:
                 BuildMediaPlayer();
                 UpdatePetalSelectionVisuals(animate: animateSelection);
@@ -374,6 +389,7 @@ public partial class RadialMenuWindow
                     "mixer" => ("Микшер", null),
                     "apps" => ("Приложения", _settingsService.Current.LauncherApps.Count > 0 ? $"{_settingsService.Current.LauncherApps.Count}" : null),
                     "folder" => ("Папки", _settingsService.Current.QuickFolders.Count > 0 ? $"{_settingsService.Current.QuickFolders.Count}" : null),
+                    "links" => ("Ссылки", _settingsService.Current.QuickLinks.Count > 0 ? $"{_settingsService.Current.QuickLinks.Count}" : null),
                     "media" => ("Плеер", _mediaSnapshot.HasSession ? (_mediaSnapshot.IsPlaying ? "играет" : "пауза") : null),
                     "exit" => ("Закрыть", null),
                     "settings" => ("Настройки", null),
@@ -460,6 +476,7 @@ public partial class RadialMenuWindow
                         "layout" => "мышкой",
                         "apps_config" => $"{_settingsService.Current.LauncherApps.Count}",
                         "folder_config" => $"{_settingsService.Current.QuickFolders.Count}",
+                        "links_config" => $"{_settingsService.Current.QuickLinks.Count}",
                         "input" => _settingsService.Current.InputControlMode == InputControlMode.Keyboard ? "Клавиатура" : "Энкодер",
                         _ => null
                     };
@@ -548,12 +565,14 @@ public partial class RadialMenuWindow
             {
                 var appsCount = _settingsService.Current.LauncherApps.Count;
                 var foldersCount = _settingsService.Current.QuickFolders.Count;
+                var linksCount = _settingsService.Current.QuickLinks.Count;
                 return _selectedIndex switch
                 {
                     0 => ("Главная", "8 слотов"),
                     1 => ("Настройки", "по стр."),
                     2 when appsCount > 0 => ("Приложения", $"{appsCount} шт."),
                     3 when foldersCount > 0 => ("Папки", $"{foldersCount} шт."),
+                    4 when linksCount > 0 => ("Ссылки", $"{linksCount} шт."),
                     BackPetalIndex => ("Назад", null),
                     _ => ("Раскладка", null)
                 };
@@ -572,6 +591,7 @@ public partial class RadialMenuWindow
                     EditableMenuTarget.MainMenu => "Главная",
                     EditableMenuTarget.AppsLauncher => totalPages > 1 ? $"Стр. {_editorPage + 1}/{totalPages}" : "Приложения",
                     EditableMenuTarget.FoldersLauncher => totalPages > 1 ? $"Стр. {_editorPage + 1}/{totalPages}" : "Папки",
+                    EditableMenuTarget.LinksLauncher => totalPages > 1 ? $"Стр. {_editorPage + 1}/{totalPages}" : "Ссылки",
                     _ => $"Стр. {_editorPage + 1}/{totalPages}"
                 };
                 return (title, "клик = ОК");
@@ -712,6 +732,74 @@ public partial class RadialMenuWindow
                     1 => ("Удалить", "из колеса"),
                     BackPetalIndex => ("Назад", null),
                     _ => (Truncate(folder?.Name ?? "Папка", 14), null)
+                };
+            }
+
+            case MenuViewMode.LinksLauncher:
+            {
+                var slots = _settingsService.Current.QuickLinkSlots;
+                var totalPages = GetPageCount(slots.Count);
+                if (_selectedIndex == BackPetalIndex)
+                {
+                    return ("Назад", null);
+                }
+
+                if (NeedsPaging(slots.Count) && _selectedIndex == PageScrollPetalIndex)
+                {
+                    return (FormatPageCenterLabel(), $"{_linksLauncherPage + 1}/{totalPages}");
+                }
+
+                var slotIdx = GetItemIndexForPetal(slots.Count, _linksLauncherPage, _selectedIndex);
+                if (slotIdx >= 0)
+                {
+                    var link = FindQuickLinkById(slots[slotIdx]);
+                    if (link != null)
+                    {
+                        return (Truncate(link.Name, 16), "открыть");
+                    }
+                }
+
+                return ("Ссылки", _settingsService.Current.QuickLinks.Count == 0 ? "пусто" : null);
+            }
+
+            case MenuViewMode.LinksConfigMenu:
+            {
+                var links = _settingsService.Current.QuickLinks;
+                var totalItems = 1 + links.Count;
+                var totalPages = GetPageCount(totalItems);
+                if (_selectedIndex == BackPetalIndex)
+                {
+                    return ("Назад", null);
+                }
+
+                if (NeedsPaging(totalItems) && _selectedIndex == PageScrollPetalIndex)
+                {
+                    return (FormatPageCenterLabel(), $"{_linksConfigPage + 1}/{totalPages}");
+                }
+
+                var itemIdx = GetItemIndexForPetal(totalItems, _linksConfigPage, _selectedIndex);
+                if (itemIdx == 0)
+                {
+                    return ("Добавить", "сайт");
+                }
+
+                if (itemIdx > 0 && itemIdx - 1 < links.Count)
+                {
+                    return (Truncate(links[itemIdx - 1].Name, 16), "настр.");
+                }
+
+                return ("Ссылки", $"{links.Count}");
+            }
+
+            case MenuViewMode.LinkEntrySettings:
+            {
+                var link = FindQuickLinkById(_editingLinkId);
+                return _selectedIndex switch
+                {
+                    0 => ("Изменить", "ссылку"),
+                    1 => ("Удалить", "из колеса"),
+                    BackPetalIndex => ("Назад", null),
+                    _ => (Truncate(link?.Name ?? "Ссылка", 14), null)
                 };
             }
 
@@ -911,6 +999,10 @@ public partial class RadialMenuWindow
                 else if (action == "folder")
                 {
                     AttachIconSlot(container, center, "folder", 22.0, registerStyle);
+                }
+                else if (action == "links")
+                {
+                    AttachIconSlot(container, center, "links", 22.0, registerStyle);
                 }
                 else if (action == "media")
                 {

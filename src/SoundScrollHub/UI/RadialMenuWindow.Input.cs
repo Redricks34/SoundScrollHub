@@ -119,6 +119,15 @@ public partial class RadialMenuWindow
             var totalFolderItems = 1 + _settingsService.Current.QuickFolders.Count;
             pageFlipped = TryHandleSmartPaging(totalFolderItems, ref _foldersConfigPage, prevIndex, nextIndex, delta);
         }
+        else if (_mode == MenuViewMode.LinksLauncher)
+        {
+            pageFlipped = TryHandleSmartPaging(_settingsService.Current.QuickLinkSlots.Count, ref _linksLauncherPage, prevIndex, nextIndex, delta);
+        }
+        else if (_mode == MenuViewMode.LinksConfigMenu)
+        {
+            var totalLinkItems = 1 + _settingsService.Current.QuickLinks.Count;
+            pageFlipped = TryHandleSmartPaging(totalLinkItems, ref _linksConfigPage, prevIndex, nextIndex, delta);
+        }
 
         _selectedIndex = nextIndex;
 
@@ -160,6 +169,10 @@ public partial class RadialMenuWindow
 
                     case "folder":
                         EnterFoldersLauncherMode();
+                        break;
+
+                    case "links":
+                        EnterLinksLauncherMode();
                         break;
 
                     case "media":
@@ -254,6 +267,18 @@ public partial class RadialMenuWindow
                 HandleFolderEntrySettingsConfirm();
                 break;
 
+            case MenuViewMode.LinksLauncher:
+                HandleLinksLauncherConfirm();
+                break;
+
+            case MenuViewMode.LinksConfigMenu:
+                HandleLinksConfigConfirm();
+                break;
+
+            case MenuViewMode.LinkEntrySettings:
+                HandleLinkEntrySettingsConfirm();
+                break;
+
             case MenuViewMode.MediaPlayer:
                 HandleMediaPlayerConfirm();
                 break;
@@ -346,6 +371,22 @@ public partial class RadialMenuWindow
                 {
                     _mode = MenuViewMode.MainMenu;
                     _selectedIndex = FindMainMenuSlotIndex("folder");
+                });
+                break;
+
+            case MenuViewMode.LinksConfigMenu:
+                EnterSettingsMenu("links_config");
+                break;
+
+            case MenuViewMode.LinkEntrySettings:
+                EnterLinksConfigMenu(_editingLinkId);
+                break;
+
+            case MenuViewMode.LinksLauncher:
+                TransitionToView(() =>
+                {
+                    _mode = MenuViewMode.MainMenu;
+                    _selectedIndex = FindMainMenuSlotIndex("links");
                 });
                 break;
 
@@ -794,6 +835,8 @@ public partial class RadialMenuWindow
             MenuViewMode.AppsConfigMenu => StepPageForClick(1 + _settingsService.Current.LauncherApps.Count, ref _appsConfigPage),
             MenuViewMode.FoldersLauncher => StepPageForClick(_settingsService.Current.QuickFolderSlots.Count, ref _foldersLauncherPage),
             MenuViewMode.FoldersConfigMenu => StepPageForClick(1 + _settingsService.Current.QuickFolders.Count, ref _foldersConfigPage),
+            MenuViewMode.LinksLauncher => StepPageForClick(_settingsService.Current.QuickLinkSlots.Count, ref _linksLauncherPage),
+            MenuViewMode.LinksConfigMenu => StepPageForClick(1 + _settingsService.Current.QuickLinks.Count, ref _linksConfigPage),
             _ => false
         };
     }
@@ -839,6 +882,8 @@ public partial class RadialMenuWindow
             MenuViewMode.AppsConfigMenu => StepPageClamped(1 + _settingsService.Current.LauncherApps.Count, ref _appsConfigPage, step),
             MenuViewMode.FoldersLauncher => StepPageClamped(_settingsService.Current.QuickFolderSlots.Count, ref _foldersLauncherPage, step),
             MenuViewMode.FoldersConfigMenu => StepPageClamped(1 + _settingsService.Current.QuickFolders.Count, ref _foldersConfigPage, step),
+            MenuViewMode.LinksLauncher => StepPageClamped(_settingsService.Current.QuickLinkSlots.Count, ref _linksLauncherPage, step),
+            MenuViewMode.LinksConfigMenu => StepPageClamped(1 + _settingsService.Current.QuickLinks.Count, ref _linksConfigPage, step),
             _ => false
         };
     }

@@ -123,6 +123,10 @@ public partial class RadialMenuWindow
                 EnterFoldersConfigMenu();
                 break;
 
+            case "links_config":
+                EnterLinksConfigMenu();
+                break;
+
             case "input":
                 OpenInputSettingsDialog(isFirstRun: false, reopenWheelInSettings: true);
                 break;

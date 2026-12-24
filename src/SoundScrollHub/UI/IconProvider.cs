@@ -20,7 +20,7 @@ public sealed class IconProvider
         "mixer", "exit", "settings", "pin", "cursor", "check", "cross",
         "power", "shield", "step", "theme", "animation", "appear", "popout",
         "trigger", "tap1", "tap2", "hold", "update", "autoupdate", "layout",
-        "home", "apps", "folder", "media", "play", "pause", "prev", "next", "seek",
+        "home", "apps", "folder", "links", "media", "play", "pause", "prev", "next", "seek",
         "input", "add", "trash", "replace", "back"
     };
 
@@ -95,6 +95,7 @@ public sealed class IconProvider
             "home" => CreateHomeIcon(vectorBrush, size),
             "apps" => CreateAppsIcon(vectorBrush, size),
             "folder" => CreateFolderIcon(vectorBrush, size),
+            "links" => CreateLinksIcon(vectorBrush, size),
             "media" => CreateMediaIcon(vectorBrush, size),
             "play" => CreatePlayIcon(vectorBrush, size),
             "pause" => CreatePauseIcon(vectorBrush, size),
@@ -362,6 +363,18 @@ public sealed class IconProvider
         c.Children.Add(StrokePath(
             "M 3.5,7 A 1.5,1.5 0 0 1 5,5.5 L 9.5,5.5 L 11.5,8 L 19,8 A 1.5,1.5 0 0 1 20.5,9.5 " +
             "L 20.5,17.5 A 1.5,1.5 0 0 1 19,19 L 5,19 A 1.5,1.5 0 0 1 3.5,17.5 Z",
+            brush));
+        return WrapIcon(c, size);
+    }
+
+    private static Viewbox CreateLinksIcon(SolidColorBrush brush, double size)
+    {
+        var c = NewCanvas();
+        c.Children.Add(StrokePath(
+            "M 10,13 A 5,5 0 0 0 17.54,13.54 L 20.54,10.54 A 5,5 0 0 0 13.46,3.46 L 11.75,5.17",
+            brush));
+        c.Children.Add(StrokePath(
+            "M 14,11 A 5,5 0 0 0 6.46,10.46 L 3.46,13.46 A 5,5 0 0 0 10.54,20.54 L 12.25,18.83",
             brush));
         return WrapIcon(c, size);
     }

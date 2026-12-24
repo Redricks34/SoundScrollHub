@@ -66,13 +66,21 @@ public sealed class QuickFolderEntry
     public string FolderPath { get; set; } = string.Empty;
 }
 
+public sealed class QuickLinkEntry
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = string.Empty;
+    public string Url { get; set; } = string.Empty;
+    public string? IconPath { get; set; }
+}
+
 public sealed class AppSettings
 {
     public static string[] CreateDefaultMainMenuSlots() =>
-        new[] { "mixer", "apps", "folder", "", "exit", "", "media", "settings" };
+        new[] { "mixer", "apps", "folder", "links", "exit", "", "media", "settings" };
 
     public static List<string> CreateDefaultSettingsSlots() =>
-        new() { "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config", "folder_config", "input", "" };
+        new() { "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config", "folder_config", "input", "links_config" };
 
     public bool HasCompletedInputSetup { get; set; }
     public InputControlMode InputControlMode { get; set; } = InputControlMode.Encoder;
@@ -96,6 +104,8 @@ public sealed class AppSettings
     public List<QuickFolderEntry> QuickFolders { get; set; } = new();
     public List<string> QuickFolderSlots { get; set; } = new();
     public string? QuickFolderPath { get; set; }
+    public List<QuickLinkEntry> QuickLinks { get; set; } = new();
+    public List<string> QuickLinkSlots { get; set; } = new();
 }
 
 /// <summary>
@@ -191,11 +201,12 @@ public sealed class SettingsService
             }
         }
 
-        // Ensure "apps", "folder", and "media" exist on MainMenuSlots if upgrading from an older config with empty slots
+        // Ensure "apps", "folder", "links", and "media" exist on MainMenuSlots if upgrading from an older config with empty slots
         var preferredMainSlots = new (string Id, int PreferredIndex)[]
         {
             ("apps", 1),
             ("folder", 2),
+            ("links", 3),
             ("media", 6)
         };
         foreach (var (mainReq, preferredIdx) in preferredMainSlots)
@@ -242,7 +253,7 @@ public sealed class SettingsService
         // Normalize SettingsSlots (ensure all built-in settings exist and length is a multiple of 6)
         var requiredSettings = new[]
         {
-            "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config", "folder_config", "input"
+            "position", "autostart", "step", "themes", "animations", "trigger", "update", "layout", "apps_config", "folder_config", "input", "links_config"
         };
         settings.SettingsSlots ??= AppSettings.CreateDefaultSettingsSlots();
         for (var i = 0; i < settings.SettingsSlots.Count; i++)
@@ -398,6 +409,70 @@ public sealed class SettingsService
             while (settings.QuickFolderSlots.Count < minFolderSlots)
             {
                 settings.QuickFolderSlots.Add(string.Empty);
+            }
+        }
+
+        // Normalize QuickLinks and QuickLinkSlots
+        settings.QuickLinks ??= new List<QuickLinkEntry>();
+        settings.QuickLinks.RemoveAll(l => l == null || string.IsNullOrWhiteSpace(l.Url));
+        foreach (var link in settings.QuickLinks)
+        {
+            link.Url = link.Url.Trim();
+            if (string.IsNullOrWhiteSpace(link.Id))
+            {
+                link.Id = Guid.NewGuid().ToString("N");
+            }
+            if (string.IsNullOrWhiteSpace(link.Name))
+            {
+                link.Name = Launch.WebLinkService.GetSuggestedNameFromUrl(link.Url);
+            }
+        }
+
+        settings.QuickLinkSlots ??= new List<string>();
+        var validLinkIds = new HashSet<string>(settings.QuickLinks.Select(l => l.Id), StringComparer.OrdinalIgnoreCase);
+
+        for (var i = 0; i < settings.QuickLinkSlots.Count; i++)
+        {
+            var id = settings.QuickLinkSlots[i];
+            if (string.IsNullOrWhiteSpace(id) || !validLinkIds.Contains(id))
+            {
+                settings.QuickLinkSlots[i] = string.Empty;
+            }
+        }
+
+        foreach (var link in settings.QuickLinks)
+        {
+            if (!settings.QuickLinkSlots.Any(s => string.Equals(s, link.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                var emptyIdx = settings.QuickLinkSlots.FindIndex(string.IsNullOrEmpty);
+                if (emptyIdx >= 0)
+                {
+                    settings.QuickLinkSlots[emptyIdx] = link.Id;
+                }
+                else
+                {
+                    settings.QuickLinkSlots.Add(link.Id);
+                }
+            }
+        }
+
+        if (settings.QuickLinks.Count == 0)
+        {
+            settings.QuickLinkSlots.Clear();
+        }
+        else if (settings.QuickLinks.Count <= 7 && settings.QuickLinkSlots.Count <= 7)
+        {
+            while (settings.QuickLinkSlots.Count < 7)
+            {
+                settings.QuickLinkSlots.Add(string.Empty);
+            }
+        }
+        else
+        {
+            var minLinkSlots = Math.Max(12, ((Math.Max(settings.QuickLinkSlots.Count, settings.QuickLinks.Count) + 5) / 6) * 6);
+            while (settings.QuickLinkSlots.Count < minLinkSlots)
+            {
+                settings.QuickLinkSlots.Add(string.Empty);
             }
         }
     }

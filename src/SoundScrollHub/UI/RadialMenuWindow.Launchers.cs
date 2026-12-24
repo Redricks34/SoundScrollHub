@@ -797,4 +797,419 @@ public partial class RadialMenuWindow
             IsHitTestVisible = false
         };
     }
+
+    // --- Quick Website Links Launcher & Config ---
+
+    private QuickLinkEntry? FindQuickLinkById(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        return _settingsService.Current.QuickLinks.FirstOrDefault(l =>
+            string.Equals(l.Id, id, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void EnterLinksLauncherMode()
+    {
+        TransitionToView(() =>
+        {
+            _linksLauncherPage = 0;
+            _pageDirection = PageScrollDirection.None;
+            _mode = MenuViewMode.LinksLauncher;
+            var slots = _settingsService.Current.QuickLinkSlots;
+            var firstNonEmpty = slots.FindIndex(s => !string.IsNullOrEmpty(s));
+            if (firstNonEmpty >= 0)
+            {
+                (_linksLauncherPage, _selectedIndex) = GetItemLocation(slots.Count, firstNonEmpty);
+            }
+            else
+            {
+                _selectedIndex = BackPetalIndex;
+            }
+        });
+    }
+
+    private void HandleLinksLauncherConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            TransitionToView(() =>
+            {
+                _mode = MenuViewMode.MainMenu;
+                _selectedIndex = FindMainMenuSlotIndex("links");
+            });
+            return;
+        }
+
+        var slots = _settingsService.Current.QuickLinkSlots;
+        if (NeedsPaging(slots.Count) && _selectedIndex == PageScrollPetalIndex)
+        {
+            return;
+        }
+
+        var slotIdx = GetItemIndexForPetal(slots.Count, _linksLauncherPage, _selectedIndex);
+        if (slotIdx >= 0)
+        {
+            var link = FindQuickLinkById(slots[slotIdx]);
+            if (link != null)
+            {
+                CloseMenu();
+                WebLinkService.OpenLink(link.Url);
+            }
+        }
+    }
+
+    private void EnterLinksConfigMenu(string? focusLinkId = null)
+    {
+        TransitionToView(() =>
+        {
+            _linksConfigPage = 0;
+            _pageDirection = PageScrollDirection.None;
+            _mode = MenuViewMode.LinksConfigMenu;
+            _editingLinkId = null;
+
+            var links = _settingsService.Current.QuickLinks;
+            var totalItems = 1 + links.Count;
+            if (!string.IsNullOrWhiteSpace(focusLinkId))
+            {
+                var idx = links.FindIndex(l => string.Equals(l.Id, focusLinkId, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0)
+                {
+                    (_linksConfigPage, _selectedIndex) = GetItemLocation(totalItems, idx + 1);
+                    return;
+                }
+            }
+
+            _selectedIndex = 0;
+        });
+    }
+
+    private void HandleLinksConfigConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            EnterSettingsMenu("links_config");
+            return;
+        }
+
+        var links = _settingsService.Current.QuickLinks;
+        var totalItems = 1 + links.Count;
+        if (NeedsPaging(totalItems) && _selectedIndex == PageScrollPetalIndex)
+        {
+            return;
+        }
+
+        var itemIdx = GetItemIndexForPetal(totalItems, _linksConfigPage, _selectedIndex);
+        if (itemIdx == 0)
+        {
+            OpenLinkDialogToAdd();
+            return;
+        }
+
+        if (itemIdx > 0 && itemIdx - 1 < links.Count)
+        {
+            var target = links[itemIdx - 1];
+            TransitionToView(() =>
+            {
+                _editingLinkId = target.Id;
+                _mode = MenuViewMode.LinkEntrySettings;
+                _selectedIndex = 0;
+            });
+        }
+    }
+
+    private void OpenLinkDialogToAdd()
+    {
+        Hide();
+        var dialog = new LinkEditorWindow("Добавить ссылку");
+        string? addedId = null;
+
+        if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.ResultUrl))
+        {
+            var entry = new QuickLinkEntry
+            {
+                Name = dialog.ResultName,
+                Url = dialog.ResultUrl
+            };
+
+            if (dialog.ResultIconBytes != null && dialog.ResultIconBytes.Length > 0)
+            {
+                entry.IconPath = WebLinkService.SaveFavicon(entry.Id, dialog.ResultIconBytes, dialog.ResultIconExtension);
+            }
+
+            _settingsService.Current.QuickLinks.Add(entry);
+            _settingsService.Save();
+            addedId = entry.Id;
+        }
+
+        ReopenWheelIntoLinksConfig(addedId);
+    }
+
+    private void OpenLinkDialogToEdit(QuickLinkEntry target)
+    {
+        Hide();
+        var dialog = new LinkEditorWindow($"Изменить «{target.Name}»", target);
+
+        if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.ResultUrl))
+        {
+            target.Name = dialog.ResultName;
+            target.Url = dialog.ResultUrl;
+
+            if (!dialog.KeepExistingIcon)
+            {
+                if (dialog.ResultIconBytes != null && dialog.ResultIconBytes.Length > 0)
+                {
+                    target.IconPath = WebLinkService.SaveFavicon(target.Id, dialog.ResultIconBytes, dialog.ResultIconExtension);
+                }
+                else
+                {
+                    WebLinkService.DeleteFavicon(target);
+                    target.IconPath = null;
+                }
+            }
+
+            _settingsService.Save();
+        }
+
+        _isClosing = false;
+        _isSwitchingMenu = false;
+        _mode = MenuViewMode.LinkEntrySettings;
+        _editingLinkId = target.Id;
+        _selectedIndex = 0;
+        RenderCurrentView();
+        SyncMouseInteractiveState();
+        Show();
+        Win32Helper.BringToTopMostNoActivate(this);
+    }
+
+    private void ReopenWheelIntoLinksConfig(string? focusLinkId)
+    {
+        _isClosing = false;
+        _isSwitchingMenu = false;
+        _mode = MenuViewMode.LinksConfigMenu;
+        _pageDirection = PageScrollDirection.None;
+        var totalItems = 1 + _settingsService.Current.QuickLinks.Count;
+
+        if (!string.IsNullOrEmpty(focusLinkId))
+        {
+            var idx = _settingsService.Current.QuickLinks.FindIndex(l =>
+                string.Equals(l.Id, focusLinkId, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                (_linksConfigPage, _selectedIndex) = GetItemLocation(totalItems, idx + 1);
+            }
+            else
+            {
+                _linksConfigPage = 0;
+                _selectedIndex = 0;
+            }
+        }
+        else
+        {
+            _linksConfigPage = 0;
+            _selectedIndex = 0;
+        }
+
+        RenderCurrentView();
+        SyncMouseInteractiveState();
+        Show();
+        Win32Helper.BringToTopMostNoActivate(this);
+    }
+
+    private void HandleLinkEntrySettingsConfirm()
+    {
+        if (_selectedIndex == BackPetalIndex)
+        {
+            EnterLinksConfigMenu(_editingLinkId);
+            return;
+        }
+
+        var link = FindQuickLinkById(_editingLinkId);
+        if (link == null)
+        {
+            EnterLinksConfigMenu();
+            return;
+        }
+
+        if (_selectedIndex == 0)
+        {
+            OpenLinkDialogToEdit(link);
+        }
+        else if (_selectedIndex == 1)
+        {
+            WebLinkService.DeleteFavicon(link);
+            _settingsService.Current.QuickLinks.Remove(link);
+            _settingsService.Save();
+            EnterLinksConfigMenu();
+        }
+    }
+
+    private void BuildLinksLauncher()
+    {
+        var slots = _settingsService.Current.QuickLinkSlots;
+        var hasPaging = NeedsPaging(slots.Count);
+        var totalPages = GetPageCount(slots.Count);
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isPagePetal = hasPaging && index == PageScrollPetalIndex;
+            var isBackPetal = index == BackPetalIndex;
+            var slotIdx = (!isPagePetal && !isBackPetal)
+                ? GetItemIndexForPetal(slots.Count, _linksLauncherPage, index)
+                : -1;
+            var link = slotIdx >= 0 ? FindQuickLinkById(slots[slotIdx]) : null;
+            var isEmpty = !isPagePetal && !isBackPetal && link == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (isPagePetal)
+                {
+                    AttachPageScrollPetal(container, center, _linksLauncherPage, totalPages, registerStyle);
+                }
+                else if (isBackPetal)
+                {
+                    AttachIconSlot(container, center, "back", 22.0, registerStyle);
+                }
+                else if (link != null)
+                {
+                    AttachLinkPetalVisual(container, center, link, 24.0, registerStyle);
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildLinksConfigMenu()
+    {
+        var links = _settingsService.Current.QuickLinks;
+        var totalItems = 1 + links.Count;
+        var hasPaging = NeedsPaging(totalItems);
+        var totalPages = GetPageCount(totalItems);
+
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var isPagePetal = hasPaging && index == PageScrollPetalIndex;
+            var isBackPetal = index == BackPetalIndex;
+            var itemIdx = (!isPagePetal && !isBackPetal)
+                ? GetItemIndexForPetal(totalItems, _linksConfigPage, index)
+                : -1;
+            var isAdd = itemIdx == 0;
+            var link = (itemIdx > 0 && itemIdx - 1 < links.Count) ? links[itemIdx - 1] : null;
+            var isEmpty = !isPagePetal && !isBackPetal && !isAdd && link == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (isPagePetal)
+                {
+                    AttachPageScrollPetal(container, center, _linksConfigPage, totalPages, registerStyle);
+                }
+                else if (isBackPetal)
+                {
+                    AttachIconSlot(container, center, "back", 22.0, registerStyle);
+                }
+                else if (isAdd)
+                {
+                    AttachIconSlot(container, center, "add", 22.0, registerStyle);
+                }
+                else if (link != null)
+                {
+                    AttachLinkPetalVisual(container, center, link, 22.0, registerStyle);
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void BuildLinkEntrySettings()
+    {
+        for (var i = 0; i < PetalCount; i++)
+        {
+            var index = i;
+            var iconName = index switch
+            {
+                0 => "replace",
+                1 => "trash",
+                BackPetalIndex => "back",
+                _ => null
+            };
+            var isEmpty = iconName == null;
+
+            AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
+            {
+                if (iconName != null)
+                {
+                    AttachIconSlot(container, center, iconName, 22.0, registerStyle);
+                }
+                else
+                {
+                    var dot = new Ellipse { Width = 5, Height = 5, Fill = _theme.DimBorderBrush, IsHitTestVisible = false };
+                    PlaceCenteredIn(container, dot, center, 5, 5);
+                }
+            });
+        }
+
+        BuildCenterCircle();
+    }
+
+    private void AttachLinkPetalVisual(
+        Canvas container,
+        System.Windows.Point center,
+        QuickLinkEntry link,
+        double size,
+        Action<Action<bool, SolidColorBrush>> registerStyle)
+    {
+        var icon = WebLinkService.GetLinkIcon(link);
+        if (icon != null)
+        {
+            var img = new System.Windows.Controls.Image
+            {
+                Source = icon,
+                Width = size,
+                Height = size,
+                Stretch = Stretch.Uniform,
+                IsHitTestVisible = false
+            };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            PlaceCenteredIn(container, img, center, size, size);
+            return;
+        }
+
+        AttachIconSlot(container, center, "links", 22.0, registerStyle);
+    }
+
+    private FrameworkElement CreateQuickLinkVisual(QuickLinkEntry? link, SolidColorBrush fg, double size)
+    {
+        var icon = WebLinkService.GetLinkIcon(link);
+        if (icon != null)
+        {
+            var img = new System.Windows.Controls.Image
+            {
+                Source = icon,
+                Width = size,
+                Height = size,
+                Stretch = Stretch.Uniform,
+                IsHitTestVisible = false
+            };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            return img;
+        }
+
+        return _icons.GetIcon("links", fg, Math.Min(size, 20.0));
+    }
 }
