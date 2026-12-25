@@ -265,8 +265,6 @@ public partial class RadialMenuWindow
         int AddPage,
         int AddPetalIndex);
 
-    private static readonly int[] AppsAddSlotPositions = { 0, 1, 2, 3 }; // Cells 1..4 only
-
     private AppsLauncherLayoutInfo GetAppsLauncherLayoutInfo()
     {
         var slots = _settingsService.Current.LauncherAppSlots;
@@ -291,10 +289,11 @@ public partial class RadialMenuWindow
             return new AppsLauncherLayoutInfo(HasPaging: false, TotalPages: 1, AddPage: 0, AddPetalIndex: 0);
         }
 
-        // If all apps fit on a single page, keep '+' in the first empty slot among Cells 1..4.
+        // Single-page mode: if <= 6 apps fit inside the 7 non-Back slots (including Cell 5),
+        // place '+' in the first empty slot right on page 1 without triggering paging!
         if (maxFilledIdx < SinglePageSlotIndices.Length)
         {
-            foreach (var pos in AppsAddSlotPositions)
+            for (var pos = 0; pos < SinglePageSlotIndices.Length; pos++)
             {
                 if (!IsOccupied(pos))
                 {
@@ -307,15 +306,15 @@ public partial class RadialMenuWindow
             }
         }
 
-        // Cells 1..4 on page 1 are all filled (or multiple pages already exist):
-        // switch to multi-page layout and place '+' in the first free slot among Cells 1..4,
-        // overflowing onto Cell 1 of the next page when Cells 1..4 are full.
+        // Multi-page mode (all 7 slots on page 1 are filled, or multiple pages already exist):
+        // 6 slots/page (Cells 1,2,3,4,7,8; Cell 5 = Page Scroll). Place '+' in the first free slot,
+        // or open a new page on Cell 1 when every existing page is completely full.
         var perPage = MultiPageSlotIndices.Length;
         var basePages = (maxFilledIdx / perPage) + 1;
 
         for (var p = 0; p < basePages; p++)
         {
-            foreach (var pos in AppsAddSlotPositions)
+            for (var pos = 0; pos < perPage; pos++)
             {
                 var linearIdx = (p * perPage) + pos;
                 if (!IsOccupied(linearIdx))
