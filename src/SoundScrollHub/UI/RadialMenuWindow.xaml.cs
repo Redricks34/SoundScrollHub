@@ -224,6 +224,16 @@ public partial class RadialMenuWindow : Window
     public bool IsAutoUpdateEnabled => _settingsService.Current.AutoUpdateEnabled;
     public bool IsMenuOpen => IsVisible && !_isClosing;
 
+    public void SyncAutostartIfStale()
+    {
+        var enabled = _settingsService.Current.AutostartEnabled;
+        var asAdmin = _settingsService.Current.AutostartAsAdmin;
+        if (enabled)
+        {
+            _ = Task.Run(() => _autostartService.SyncIfStale(enabled, asAdmin));
+        }
+    }
+
     private bool IsMouseWheelNavigationActive =>
         _settingsService.Current.InputControlMode == InputControlMode.Keyboard &&
         _settingsService.Current.MouseControlEnabled;

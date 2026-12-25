@@ -87,6 +87,9 @@ public partial class App : System.Windows.Application
             _radialMenu.OpenInputSettingsDialog(isFirstRun: true, reopenWheelInSettings: false);
         }
 
+        // Repair stale autostart path/settings silently (e.g. after moving the exe or output folder change).
+        _radialMenu.SyncAutostartIfStale();
+
         // Check (and automatically download & apply in release builds) on every launch/autostart.
         if (_radialMenu.IsAutoUpdateEnabled)
         {
