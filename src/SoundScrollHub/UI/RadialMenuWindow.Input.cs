@@ -103,7 +103,8 @@ public partial class RadialMenuWindow
         }
         else if (_mode == MenuViewMode.AppsLauncher)
         {
-            pageFlipped = TryHandleSmartPaging(_settingsService.Current.LauncherAppSlots.Count, ref _appsLauncherPage, prevIndex, nextIndex, delta);
+            var info = GetAppsLauncherLayoutInfo();
+            pageFlipped = TryHandleSmartPagingCore(info.HasPaging, info.TotalPages, ref _appsLauncherPage, prevIndex, nextIndex, delta);
         }
         else if (_mode == MenuViewMode.AppsConfigMenu)
         {
@@ -451,13 +452,17 @@ public partial class RadialMenuWindow
 
     private bool TryHandleSmartPaging(int totalItems, ref int currentPage, int prevIndex, int nextIndex, int delta)
     {
-        if (!NeedsPaging(totalItems))
+        return TryHandleSmartPagingCore(NeedsPaging(totalItems), GetPageCount(totalItems), ref currentPage, prevIndex, nextIndex, delta);
+    }
+
+    private bool TryHandleSmartPagingCore(bool hasPaging, int totalPages, ref int currentPage, int prevIndex, int nextIndex, int delta)
+    {
+        if (!hasPaging)
         {
             _pageDirection = PageScrollDirection.None;
             return false;
         }
 
-        var totalPages = GetPageCount(totalItems);
         if (nextIndex == PageScrollPetalIndex && totalPages > 1)
         {
             // Clockwise (right -> bottom): strictly forward, no wrap past last page
@@ -831,7 +836,7 @@ public partial class RadialMenuWindow
             MenuViewMode.MixerApps => StepPageForClick(_audioApps.Count, ref _currentPage),
             MenuViewMode.SettingsMenu => StepPageForClick(_settingsService.Current.SettingsSlots.Count, ref _settingsPage),
             MenuViewMode.ThemeSettings => StepPageForClick(_themePacks.Count, ref _themePage),
-            MenuViewMode.AppsLauncher => StepPageForClick(_settingsService.Current.LauncherAppSlots.Count, ref _appsLauncherPage),
+            MenuViewMode.AppsLauncher => StepAppsLauncherPageForClick(),
             MenuViewMode.AppsConfigMenu => StepPageForClick(1 + _settingsService.Current.LauncherApps.Count, ref _appsConfigPage),
             MenuViewMode.FoldersLauncher => StepPageForClick(_settingsService.Current.QuickFolderSlots.Count, ref _foldersLauncherPage),
             MenuViewMode.FoldersConfigMenu => StepPageForClick(1 + _settingsService.Current.QuickFolders.Count, ref _foldersConfigPage),
@@ -843,13 +848,18 @@ public partial class RadialMenuWindow
 
     private bool StepPageForClick(int totalItems, ref int currentPage)
     {
-        if (!NeedsPaging(totalItems))
-        {
-            return false;
-        }
+        return StepPageForClickCore(NeedsPaging(totalItems), GetPageCount(totalItems), ref currentPage);
+    }
 
-        var totalPages = GetPageCount(totalItems);
-        if (totalPages <= 1)
+    private bool StepAppsLauncherPageForClick()
+    {
+        var info = GetAppsLauncherLayoutInfo();
+        return StepPageForClickCore(info.HasPaging, info.TotalPages, ref _appsLauncherPage);
+    }
+
+    private bool StepPageForClickCore(bool hasPaging, int totalPages, ref int currentPage)
+    {
+        if (!hasPaging || totalPages <= 1)
         {
             return false;
         }
@@ -878,7 +888,7 @@ public partial class RadialMenuWindow
             MenuViewMode.MixerApps => StepPageClamped(_audioApps.Count, ref _currentPage, step),
             MenuViewMode.SettingsMenu => StepPageClamped(_settingsService.Current.SettingsSlots.Count, ref _settingsPage, step),
             MenuViewMode.ThemeSettings => StepPageClamped(_themePacks.Count, ref _themePage, step),
-            MenuViewMode.AppsLauncher => StepPageClamped(_settingsService.Current.LauncherAppSlots.Count, ref _appsLauncherPage, step),
+            MenuViewMode.AppsLauncher => StepAppsLauncherPageClamped(step),
             MenuViewMode.AppsConfigMenu => StepPageClamped(1 + _settingsService.Current.LauncherApps.Count, ref _appsConfigPage, step),
             MenuViewMode.FoldersLauncher => StepPageClamped(_settingsService.Current.QuickFolderSlots.Count, ref _foldersLauncherPage, step),
             MenuViewMode.FoldersConfigMenu => StepPageClamped(1 + _settingsService.Current.QuickFolders.Count, ref _foldersConfigPage, step),
@@ -890,13 +900,18 @@ public partial class RadialMenuWindow
 
     private bool StepPageClamped(int totalItems, ref int currentPage, int step)
     {
-        if (!NeedsPaging(totalItems))
-        {
-            return false;
-        }
+        return StepPageClampedCore(NeedsPaging(totalItems), GetPageCount(totalItems), ref currentPage, step);
+    }
 
-        var totalPages = GetPageCount(totalItems);
-        if (totalPages <= 1)
+    private bool StepAppsLauncherPageClamped(int step)
+    {
+        var info = GetAppsLauncherLayoutInfo();
+        return StepPageClampedCore(info.HasPaging, info.TotalPages, ref _appsLauncherPage, step);
+    }
+
+    private bool StepPageClampedCore(bool hasPaging, int totalPages, ref int currentPage, int step)
+    {
+        if (!hasPaging || totalPages <= 1)
         {
             return false;
         }

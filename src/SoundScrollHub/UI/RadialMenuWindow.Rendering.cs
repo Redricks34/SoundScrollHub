@@ -600,19 +600,24 @@ public partial class RadialMenuWindow
             case MenuViewMode.AppsLauncher:
             {
                 var slots = _settingsService.Current.LauncherAppSlots;
-                var totalPages = GetPageCount(slots.Count);
+                var info = GetAppsLauncherLayoutInfo();
                 if (_selectedIndex == BackPetalIndex)
                 {
                     return ("Назад", null);
                 }
 
-                if (NeedsPaging(slots.Count) && _selectedIndex == PageScrollPetalIndex)
+                if (info.HasPaging && _selectedIndex == PageScrollPetalIndex)
                 {
-                    return (FormatPageCenterLabel(), $"{_appsLauncherPage + 1}/{totalPages}");
+                    return (FormatPageCenterLabel(), $"{_appsLauncherPage + 1}/{info.TotalPages}");
                 }
 
-                var slotIdx = GetItemIndexForPetal(slots.Count, _appsLauncherPage, _selectedIndex);
-                if (slotIdx >= 0)
+                if (_appsLauncherPage == info.AddPage && _selectedIndex == info.AddPetalIndex)
+                {
+                    return ("Добавить", "приложение");
+                }
+
+                var slotIdx = GetAppsLauncherSlotIndex(info, _appsLauncherPage, _selectedIndex);
+                if (slotIdx >= 0 && slotIdx < slots.Count)
                 {
                     var app = FindLauncherAppById(slots[slotIdx]);
                     if (app != null)
@@ -621,7 +626,7 @@ public partial class RadialMenuWindow
                     }
                 }
 
-                return ("Приложения", _settingsService.Current.LauncherApps.Count == 0 ? "пусто" : null);
+                return ("Приложения", _settingsService.Current.LauncherApps.Count == 0 ? "добавить" : null);
             }
 
             case MenuViewMode.AppsConfigMenu:

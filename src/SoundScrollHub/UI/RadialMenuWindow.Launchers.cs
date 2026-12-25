@@ -259,6 +259,95 @@ public partial class RadialMenuWindow
             string.Equals(a.Id, id, StringComparison.OrdinalIgnoreCase));
     }
 
+    private readonly record struct AppsLauncherLayoutInfo(
+        bool HasPaging,
+        int TotalPages,
+        int AddPage,
+        int AddPetalIndex);
+
+    private static readonly int[] AppsAddSlotPositions = { 0, 1, 2, 3 }; // Cells 1..4 only
+
+    private AppsLauncherLayoutInfo GetAppsLauncherLayoutInfo()
+    {
+        var slots = _settingsService.Current.LauncherAppSlots;
+
+        bool IsOccupied(int idx) =>
+            idx >= 0 && idx < slots.Count &&
+            !string.IsNullOrEmpty(slots[idx]) &&
+            FindLauncherAppById(slots[idx]) != null;
+
+        var maxFilledIdx = -1;
+        for (var i = slots.Count - 1; i >= 0; i--)
+        {
+            if (IsOccupied(i))
+            {
+                maxFilledIdx = i;
+                break;
+            }
+        }
+
+        if (maxFilledIdx < 0)
+        {
+            return new AppsLauncherLayoutInfo(HasPaging: false, TotalPages: 1, AddPage: 0, AddPetalIndex: 0);
+        }
+
+        // If all apps fit on a single page, keep '+' in the first empty slot among Cells 1..4.
+        if (maxFilledIdx < SinglePageSlotIndices.Length)
+        {
+            foreach (var pos in AppsAddSlotPositions)
+            {
+                if (!IsOccupied(pos))
+                {
+                    return new AppsLauncherLayoutInfo(
+                        HasPaging: false,
+                        TotalPages: 1,
+                        AddPage: 0,
+                        AddPetalIndex: SinglePageSlotIndices[pos]);
+                }
+            }
+        }
+
+        // Cells 1..4 on page 1 are all filled (or multiple pages already exist):
+        // switch to multi-page layout and place '+' in the first free slot among Cells 1..4,
+        // overflowing onto Cell 1 of the next page when Cells 1..4 are full.
+        var perPage = MultiPageSlotIndices.Length;
+        var basePages = (maxFilledIdx / perPage) + 1;
+
+        for (var p = 0; p < basePages; p++)
+        {
+            foreach (var pos in AppsAddSlotPositions)
+            {
+                var linearIdx = (p * perPage) + pos;
+                if (!IsOccupied(linearIdx))
+                {
+                    return new AppsLauncherLayoutInfo(
+                        HasPaging: true,
+                        TotalPages: Math.Max(2, basePages),
+                        AddPage: p,
+                        AddPetalIndex: MultiPageSlotIndices[pos]);
+                }
+            }
+        }
+
+        return new AppsLauncherLayoutInfo(
+            HasPaging: true,
+            TotalPages: basePages + 1,
+            AddPage: basePages,
+            AddPetalIndex: MultiPageSlotIndices[0]);
+    }
+
+    private static int GetAppsLauncherSlotIndex(AppsLauncherLayoutInfo info, int page, int petalIndex)
+    {
+        var layout = info.HasPaging ? MultiPageSlotIndices : SinglePageSlotIndices;
+        var slotPos = Array.IndexOf(layout, petalIndex);
+        if (slotPos < 0)
+        {
+            return -1;
+        }
+
+        return (page * layout.Length) + slotPos;
+    }
+
     private void EnterAppsLauncherMode()
     {
         TransitionToView(() =>
@@ -266,15 +355,19 @@ public partial class RadialMenuWindow
             _appsLauncherPage = 0;
             _pageDirection = PageScrollDirection.None;
             _mode = MenuViewMode.AppsLauncher;
+            var info = GetAppsLauncherLayoutInfo();
             var slots = _settingsService.Current.LauncherAppSlots;
-            var firstNonEmpty = slots.FindIndex(s => !string.IsNullOrEmpty(s));
+            var firstNonEmpty = slots.FindIndex(s => !string.IsNullOrEmpty(s) && FindLauncherAppById(s) != null);
             if (firstNonEmpty >= 0)
             {
-                (_appsLauncherPage, _selectedIndex) = GetItemLocation(slots.Count, firstNonEmpty);
+                var layout = info.HasPaging ? MultiPageSlotIndices : SinglePageSlotIndices;
+                _appsLauncherPage = firstNonEmpty / layout.Length;
+                _selectedIndex = layout[firstNonEmpty % layout.Length];
             }
             else
             {
-                _selectedIndex = BackPetalIndex;
+                _appsLauncherPage = info.AddPage;
+                _selectedIndex = info.AddPetalIndex;
             }
         });
     }
@@ -291,9 +384,21 @@ public partial class RadialMenuWindow
             return;
         }
 
+        var info = GetAppsLauncherLayoutInfo();
+        if (info.HasPaging && _selectedIndex == PageScrollPetalIndex)
+        {
+            return;
+        }
+
+        if (_appsLauncherPage == info.AddPage && _selectedIndex == info.AddPetalIndex)
+        {
+            OpenAppPickerToAddFromLauncher(info);
+            return;
+        }
+
         var slots = _settingsService.Current.LauncherAppSlots;
-        var slotIdx = GetItemIndexForPetal(slots.Count, _appsLauncherPage, _selectedIndex);
-        if (slotIdx < 0)
+        var slotIdx = GetAppsLauncherSlotIndex(info, _appsLauncherPage, _selectedIndex);
+        if (slotIdx < 0 || slotIdx >= slots.Count)
         {
             return;
         }
@@ -386,6 +491,76 @@ public partial class RadialMenuWindow
         }
 
         ReopenWheelIntoAppsConfig(addedId);
+    }
+
+    private void OpenAppPickerToAddFromLauncher(AppsLauncherLayoutInfo addInfo)
+    {
+        Hide();
+        var picker = new AppPickerWindow("Добавить приложение в колесо");
+        var picked = picker.ShowDialog() == true && !string.IsNullOrWhiteSpace(picker.SelectedTargetPath);
+
+        string? addedId = null;
+        if (picked)
+        {
+            var entry = new LauncherAppEntry
+            {
+                Name = picker.SelectedName ?? System.IO.Path.GetFileNameWithoutExtension(picker.SelectedTargetPath!),
+                TargetPath = picker.SelectedTargetPath!,
+                IconPath = picker.SelectedIconPath,
+                RunAsAdmin = false
+            };
+
+            var targetIdx = GetAppsLauncherSlotIndex(addInfo, addInfo.AddPage, addInfo.AddPetalIndex);
+            var slots = _settingsService.Current.LauncherAppSlots;
+            if (targetIdx >= 0)
+            {
+                while (slots.Count <= targetIdx)
+                {
+                    slots.Add(string.Empty);
+                }
+                if (string.IsNullOrEmpty(slots[targetIdx]))
+                {
+                    slots[targetIdx] = entry.Id;
+                }
+            }
+
+            _settingsService.Current.LauncherApps.Add(entry);
+            _settingsService.Save();
+            addedId = entry.Id;
+        }
+
+        _isClosing = false;
+        _isSwitchingMenu = false;
+        _mode = MenuViewMode.AppsLauncher;
+        _pageDirection = PageScrollDirection.None;
+
+        var updatedInfo = GetAppsLauncherLayoutInfo();
+        if (!string.IsNullOrEmpty(addedId))
+        {
+            var idx = _settingsService.Current.LauncherAppSlots.FindIndex(s =>
+                string.Equals(s, addedId, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                var layout = updatedInfo.HasPaging ? MultiPageSlotIndices : SinglePageSlotIndices;
+                _appsLauncherPage = idx / layout.Length;
+                _selectedIndex = layout[idx % layout.Length];
+            }
+            else
+            {
+                _appsLauncherPage = updatedInfo.AddPage;
+                _selectedIndex = updatedInfo.AddPetalIndex;
+            }
+        }
+        else
+        {
+            _appsLauncherPage = updatedInfo.AddPage;
+            _selectedIndex = updatedInfo.AddPetalIndex;
+        }
+
+        RenderCurrentView();
+        SyncMouseInteractiveState();
+        Show();
+        Win32Helper.BringToTopMostNoActivate(this);
     }
 
     private void OpenAppPickerToReplace(LauncherAppEntry target)
@@ -482,19 +657,23 @@ public partial class RadialMenuWindow
     private void BuildAppsLauncher()
     {
         var slots = _settingsService.Current.LauncherAppSlots;
-        var hasPaging = NeedsPaging(slots.Count);
-        var totalPages = GetPageCount(slots.Count);
+        var info = GetAppsLauncherLayoutInfo();
+        var hasPaging = info.HasPaging;
+        var totalPages = info.TotalPages;
 
         for (var i = 0; i < PetalCount; i++)
         {
             var index = i;
             var isPagePetal = hasPaging && index == PageScrollPetalIndex;
             var isBackPetal = index == BackPetalIndex;
-            var slotIdx = (!isPagePetal && !isBackPetal)
-                ? GetItemIndexForPetal(slots.Count, _appsLauncherPage, index)
+            var isAddPetal = !isPagePetal && !isBackPetal &&
+                             _appsLauncherPage == info.AddPage &&
+                             index == info.AddPetalIndex;
+            var slotIdx = (!isPagePetal && !isBackPetal && !isAddPetal)
+                ? GetAppsLauncherSlotIndex(info, _appsLauncherPage, index)
                 : -1;
-            var app = slotIdx >= 0 ? FindLauncherAppById(slots[slotIdx]) : null;
-            var isEmpty = !isPagePetal && !isBackPetal && app == null;
+            var app = (slotIdx >= 0 && slotIdx < slots.Count) ? FindLauncherAppById(slots[slotIdx]) : null;
+            var isEmpty = !isPagePetal && !isBackPetal && !isAddPetal && app == null;
 
             AttachPetalSlotContent(index, isEmpty, (container, center, registerStyle) =>
             {
@@ -505,6 +684,10 @@ public partial class RadialMenuWindow
                 else if (isBackPetal)
                 {
                     AttachIconSlot(container, center, "back", 22.0, registerStyle);
+                }
+                else if (isAddPetal)
+                {
+                    AttachIconSlot(container, center, "add", 22.0, registerStyle);
                 }
                 else if (app != null)
                 {
