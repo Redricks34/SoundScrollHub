@@ -97,9 +97,10 @@ public sealed class AutostartService
             return;
         }
 
+        var escapedExe = SecurityElement.Escape(exePath) ?? exePath;
         var xml = QueryScheduledTaskXml();
         if (string.IsNullOrWhiteSpace(xml) ||
-            !xml.Contains(exePath, StringComparison.OrdinalIgnoreCase) ||
+            !xml.Contains($"<Command>{escapedExe}</Command>", StringComparison.OrdinalIgnoreCase) ||
             !xml.Contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>", StringComparison.OrdinalIgnoreCase) ||
             !xml.Contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>", StringComparison.OrdinalIgnoreCase))
         {
@@ -168,8 +169,7 @@ public sealed class AutostartService
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.Unicode
+                RedirectStandardError = true
             };
 
             using var process = Process.Start(psi);
@@ -178,9 +178,25 @@ public sealed class AutostartService
                 return null;
             }
 
-            var output = process.StandardOutput.ReadToEnd();
+            // Read raw bytes because schtasks emits single-byte text (ASCII/OEM/UTF-8)
+            // even when the XML declaration header says encoding="UTF-16".
+            using var ms = new MemoryStream();
+            process.StandardOutput.BaseStream.CopyTo(ms);
             process.WaitForExit(5000);
-            return process.HasExited && process.ExitCode == 0 ? output : null;
+            if (!process.HasExited || process.ExitCode != 0)
+            {
+                return null;
+            }
+
+            var bytes = ms.ToArray();
+            if (bytes.Length == 0)
+            {
+                return null;
+            }
+
+            var isUtf16 = bytes.Length >= 2 &&
+                          ((bytes[0] == 0xFF && bytes[1] == 0xFE) || (bytes[0] == 0x3C && bytes[1] == 0x00));
+            return isUtf16 ? Encoding.Unicode.GetString(bytes) : Encoding.UTF8.GetString(bytes);
         }
         catch
         {
@@ -298,7 +314,8 @@ public sealed class AutostartService
                 return false;
             }
 
-            process.WaitForExit(8000);
+            var timeoutMs = needsUac ? 25000 : 8000;
+            process.WaitForExit(timeoutMs);
             return process.HasExited && process.ExitCode == 0;
         }
         catch (Win32Exception)
